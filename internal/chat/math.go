@@ -2,9 +2,10 @@ package chat
 
 import (
 	"bytes"
+	"regexp"
 	"strings"
 
-	"github.com/charmbracelet/x/ansi"
+	"charm.land/lipgloss/v2"
 	"github.com/doug/termtex"
 	pass "github.com/gohugoio/hugo-goldmark-extensions/passthrough"
 	"github.com/yuin/goldmark"
@@ -59,20 +60,66 @@ func withoutDelimiters(source []byte, delimiters *pass.Delimiters) []byte {
 	return bytes.TrimSuffix(bytes.TrimPrefix(source, []byte(delimiters.Open)), []byte(delimiters.Close))
 }
 
-// Math is typeset for the room pane. Delivery and agent recaps use the authored TeX.
-func renderMath(expression []byte, inline bool, width int) string {
+func inlineMath(expression []byte) string {
 	source := string(expression)
-	rendered, err := termtex.Render(source, termtex.Style{Inline: inline, Width: width})
-	if err != nil {
-		delimiter := "$"
-		if !inline {
-			delimiter = "$$"
+	line, err := termtex.Render(source, termtex.Style{Inline: true})
+	if err != nil || strings.ContainsRune(line, '\n') {
+		return "$" + source + "$"
+	}
+	return line
+}
+
+var equationGroup = regexp.MustCompile(`^\\begin\{((?:align|aligned|alignat|alignedat|flalign|eqnarray|split|gather|gathered|multline)\*?)\}`)
+
+func displayMath(expression []byte, width int) string {
+	source := strings.TrimSpace(string(expression))
+	indent := strings.Repeat(" ", min(2, max(0, width-2)))
+	grid := fitMath(source, width-len(indent))
+	return indent + strings.ReplaceAll(grid, "\n", "\n"+indent)
+}
+
+func fitMath(source string, width int) string {
+	// Text style keeps scripts on the baseline of each equation in a system.
+	// Standalone display expressions retain stacked fractions and limits.
+	group := equationGroup.FindStringSubmatch(source)
+	grid, err := termtex.Render(source, termtex.Style{Inline: group != nil, Width: width})
+	if err == nil {
+		switch {
+		case lipgloss.Width(grid) <= width:
+			return grid
+		case !strings.ContainsRune(grid, '\n'):
+			return lipgloss.Wrap(grid, width, "")
+		case group != nil:
+			if rows, ok := wrapEquationRows(source, group, width); ok {
+				return rows
+			}
 		}
-		rendered = delimiter + source + delimiter
 	}
-	if width > 0 {
-		// An indivisible expression (for example a wide matrix) can exceed the typesetter's width.
-		return ansi.Hardwrap(rendered, width, true)
+	// Preserve the notation when a fraction or matrix cannot fit intact.
+	return literal([]byte(source), width)
+}
+
+// An equation group that cannot fit side by side can still flow one rule at
+// a time. Only reflow independent, single-line rows.
+func wrapEquationRows(source string, group []string, width int) (string, bool) {
+	body, ok := strings.CutSuffix(source[len(group[0]):], `\end{`+group[1]+"}")
+	if !ok || strings.Contains(body, `\begin`) {
+		return "", false
 	}
-	return strings.TrimRight(rendered, " ")
+	var lines []string
+	for _, row := range strings.Split(body, `\\`) {
+		if strings.TrimSpace(row) == "" {
+			continue
+		}
+		line, err := termtex.Render(row, termtex.Style{Inline: true})
+		if err != nil || strings.ContainsRune(line, '\n') {
+			return "", false
+		}
+		if lipgloss.Width(line) > width {
+			indent := strings.Repeat(" ", min(2, max(0, width-2)))
+			line = strings.ReplaceAll(lipgloss.Wrap(line, width-len(indent), ""), "\n", "\n"+indent)
+		}
+		lines = append(lines, line)
+	}
+	return strings.Join(lines, "\n"), len(lines) > 0
 }

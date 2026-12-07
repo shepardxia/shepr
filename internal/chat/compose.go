@@ -52,7 +52,7 @@ func pastedImagePath(s string) string {
 	return ""
 }
 
-// Keep reading and decoding off the UI loop. A canceled draft ignores its
+// Keep clipboard and file reads off the UI loop. A canceled draft ignores its
 // outstanding result, and Enter waits for the attachment to become ready.
 func (m *model) loadImage(path string) tea.Cmd {
 	if m.loading != nil {
@@ -110,15 +110,6 @@ func (m model) finishPaste(result pasteResult) (model, tea.Cmd) {
 		return next, tea.Batch(cmd, send)
 	}
 	return m, cmd
-}
-
-func (m *model) attach(arg string) tea.Cmd { return m.loadImage(inputPath(arg)) }
-
-func (m *model) detach(_ string) tea.Cmd {
-	if len(m.images) > 0 {
-		m.images = m.images[:len(m.images)-1]
-	}
-	return nil
 }
 
 func (m *model) add(arg string) tea.Cmd {

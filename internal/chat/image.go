@@ -7,13 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"image"
-	"image/color"
 	_ "image/gif"
 	_ "image/jpeg"
 	_ "image/png"
 	"io"
-	"math"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,9 +19,6 @@ import (
 	"syscall"
 	"time"
 
-	"charm.land/lipgloss/v2"
-	"github.com/charmbracelet/x/ansi"
-	"golang.org/x/image/draw"
 	_ "golang.org/x/image/webp"
 )
 
@@ -36,7 +30,6 @@ var errImageTooLarge = fmt.Errorf("image exceeds %d MiB", maxImageBytes>>20)
 type attachment struct {
 	name, path    string
 	width, height int
-	thumb         *image.RGBA
 }
 
 func fileImage(dir, path string) (attachment, error) {
@@ -71,8 +64,7 @@ func readImageBytes(r io.Reader) ([]byte, error) {
 	return data, err
 }
 
-// Store an immutable copy for delivery, retries and recaps. Only the thumbnail
-// stays in memory. The room owns these files until its socket closes.
+// Store an immutable copy for delivery, retries and recaps until the room closes.
 func storeImage(dir, name string, data []byte) (attachment, error) {
 	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
@@ -81,16 +73,6 @@ func storeImage(dir, name string, data []byte) (attachment, error) {
 	if cfg.Height <= 0 || cfg.Width <= 0 || cfg.Width > maxImagePixels/cfg.Height {
 		return attachment{}, errors.New("image exceeds 32 megapixels or has invalid dimensions")
 	}
-	src, _, err := image.Decode(bytes.NewReader(data))
-	if err != nil {
-		return attachment{}, fmt.Errorf("could not decode image: %w", err)
-	}
-	scale := min(1.0, 48.0/float64(cfg.Width), 20.0/float64(cfg.Height))
-	w := max(1, int(math.Round(float64(cfg.Width)*scale)))
-	h := max(1, int(math.Round(float64(cfg.Height)*scale)))
-	thumb := image.NewRGBA(image.Rect(0, 0, w, h))
-	draw.ApproxBiLinear.Scale(thumb, thumb.Bounds(), src, src.Bounds(), draw.Src, nil)
-
 	path := filepath.Join(dir, fmt.Sprintf("%x.%s", sha256.Sum256(data), format))
 	// Publish with a rename so concurrent posts of the same image never expose
 	// a partially written file to an agent.
@@ -111,38 +93,7 @@ func storeImage(dir, name string, data []byte) (attachment, error) {
 		return attachment{}, err
 	}
 	name = strings.Join(strings.Fields(plainText(name)), " ")
-	return attachment{name, path, cfg.Width, cfg.Height, thumb}, nil
-}
-
-func (a attachment) render(width int) string {
-	label := fmt.Sprintf("▧ %s · %d×%d", a.name, a.width, a.height)
-	uri := (&url.URL{Scheme: "file", Path: a.path}).String()
-	label = ansi.SetHyperlink(uri) + label + ansi.ResetHyperlink()
-	b := a.thumb.Bounds()
-	w := min(width, b.Dx())
-	h := max(1, b.Dy()*w/b.Dx())
-	var out strings.Builder
-	for y := 0; y < h; y += 2 {
-		for x := 0; x < w; x++ {
-			sample := func(row int) color.RGBA { return a.thumb.RGBAAt(x*b.Dx()/w, min(row, h-1)*b.Dy()/h) }
-			// The two half-cells are independent pixels. Transparent areas
-			// inherit the terminal background.
-			top, bottom := sample(y), sample(y+1)
-			style := lipgloss.NewStyle()
-			switch {
-			case top.A == 0 && bottom.A == 0:
-				out.WriteByte(' ')
-			case top.A == 0:
-				out.WriteString(style.Foreground(bottom).Render("▄"))
-			case bottom.A == 0:
-				out.WriteString(style.Foreground(top).Render("▀"))
-			default:
-				out.WriteString(style.Foreground(top).Background(bottom).Render("▀"))
-			}
-		}
-		out.WriteByte('\n')
-	}
-	return out.String() + lipgloss.Wrap(label, width, "")
+	return attachment{name, path, cfg.Width, cfg.Height}, nil
 }
 
 var errNoClipboardImage = errors.New("clipboard has no image")

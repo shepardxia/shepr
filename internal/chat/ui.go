@@ -28,8 +28,6 @@ func init() {
 	commands = []command{
 		{"add", "<kind|name>", "start an agent of a kind here, or bring in a live one by name", (*model).add, (*chat).addable},
 		{"kick", "<name>", "take an agent out of the room; it keeps running", func(m *model, arg string) tea.Cmd { return m.c.kick(arg) }, (*chat).memberNames},
-		{"attach", "<path>", "attach an image to your next message", (*model).attach, nil},
-		{"detach", "", "remove the last attached image", (*model).detach, nil},
 		{"help", "", "list commands and keys", func(m *model, _ string) tea.Cmd { m.c.note(helpText()); return nil }, nil},
 	}
 }
@@ -104,7 +102,7 @@ type doneMsg string
 func newModel(c *chat) model {
 	in := textarea.New()
 	in.Prompt = "› "
-	in.Placeholder = "message the room · @name directs · /attach image · /help"
+	in.Placeholder = "message the room · @name directs · /help"
 	in.ShowLineNumbers = false
 	in.DynamicHeight = true
 	in.MaxWidth = 0
@@ -319,7 +317,7 @@ func (m model) View() tea.View {
 	if len(m.images) > 0 || m.loading != nil {
 		var names []string
 		for _, img := range m.images {
-			names = append(names, "▧ "+img.name)
+			names = append(names, img.name)
 		}
 		if m.loading != nil && m.loading.sendWhenReady {
 			names = append(names, "sending when ready…")

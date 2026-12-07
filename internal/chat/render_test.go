@@ -79,11 +79,28 @@ func TestStructuredBodies(t *testing.T) {
 		{"```json\n{\"name\":\"@example\"}\n```", "  \"name\": \"@example\""},
 		{"```json\n{broken\n```", "{broken"},
 		{"| item | value |\n|---|---:|\n| 猫 | a\\|b |", "a|b"},
-		{"# Review\n\n- **first**\n- second", "• first\n• second"},
+		{"# Review\n\n- **first**\n- second", "  • first\n  • second"},
+		{"source\nwrapped  \nhard break", "source wrapped\nhard break"},
+		{"- first\n\n- second", "  • first\n\n  • second"},
 		{"\x1b[2Jsafe\x1b[31m color\x1b[0m", "safe color"},
 	} {
 		if got := rendered(t, tc.input, 60); !strings.Contains(got, tc.want) {
 			t.Errorf("%q missing %q in %q", tc.input, tc.want, got)
+		}
+	}
+}
+
+func TestWidePaneReadingWidth(t *testing.T) {
+	prose := strings.TrimSpace(strings.Repeat("a sentence with $x$ in it. ", 10))
+	code := strings.Repeat("x", 140)
+	got := rendered(t, prose+"\n\n```\n"+code+"\n```", 208)
+	paragraph, block, ok := strings.Cut(got, "\n\n")
+	if !ok || block != code {
+		t.Fatalf("code lost its available width:\n%s", got)
+	}
+	for _, line := range strings.Split(paragraph, "\n") {
+		if ansi.StringWidth(line) > proseWidth {
+			t.Fatalf("long prose line: %q", line)
 		}
 	}
 }

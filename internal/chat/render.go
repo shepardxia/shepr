@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"regexp"
 	"strings"
 	"unicode"
@@ -21,6 +22,10 @@ import (
 
 var markdown = goldmark.New(goldmark.WithExtensions(extension.Table, roomMath{}))
 var bold = lipgloss.NewStyle().Bold(true)
+var mathItalic = lipgloss.NewStyle().Italic(true)
+
+// Limit the reading width of prose. Tables, code and equations use the pane.
+const proseWidth = 92
 
 const mentionStart = `(?i)(?:^|[\s,;:!?("'\[\{])@`
 const handle = `[a-z][a-z0-9_-]*`
@@ -92,7 +97,7 @@ func (r terminalMarkdown) inlines(n ast.Node) string {
 	for child := n.FirstChild(); child != nil; child = child.NextSibling() {
 		switch v := child.(type) {
 		case *pass.PassthroughInline:
-			b.WriteString(renderMath(withoutDelimiters(v.Segment.Value(r.source), v.Delimiters), true, 0))
+			b.WriteString(mathItalic.Render(inlineMath(withoutDelimiters(v.Segment.Value(r.source), v.Delimiters))))
 		case *ast.Text:
 			value := mentionRe.ReplaceAllStringFunc(string(v.Value(r.source)), func(s string) string {
 				lead, name, _ := strings.Cut(s, "@")
@@ -102,8 +107,10 @@ func (r terminalMarkdown) inlines(n ast.Node) string {
 				return s
 			})
 			b.Write(util.UnescapePunctuations([]byte(value)))
-			if v.SoftLineBreak() || v.HardLineBreak() {
+			if v.HardLineBreak() {
 				b.WriteByte('\n')
+			} else if v.SoftLineBreak() {
+				b.WriteByte(' ')
 			}
 		case *ast.CodeSpan:
 			b.WriteString(lipgloss.NewStyle().Foreground(lipgloss.Color("6")).Render(string(v.Text(r.source))))
@@ -128,10 +135,16 @@ func (r terminalMarkdown) inlines(n ast.Node) string {
 
 func (r terminalMarkdown) blocks(n ast.Node, width int) string {
 	var b strings.Builder
+	tight := false
+	if list, ok := n.Parent().(*ast.List); ok {
+		tight = list.IsTight
+	}
 	for child := n.FirstChild(); child != nil; child = child.NextSibling() {
 		if child != n.FirstChild() {
 			b.WriteByte('\n')
-			if child.HasBlankPreviousLines() {
+			// Keep a list with its introductory line. Other blocks have their
+			// own paragraph spacing, including paragraphs reconstructed by the math parser.
+			if !tight && (child.Kind() != ast.KindList || child.HasBlankPreviousLines()) {
 				b.WriteByte('\n')
 			}
 		}
@@ -143,18 +156,18 @@ func (r terminalMarkdown) blocks(n ast.Node, width int) string {
 func (r terminalMarkdown) block(n ast.Node, width int) string {
 	switch v := n.(type) {
 	case *pass.PassthroughBlock:
-		return renderMath(withoutDelimiters(v.Lines().Value(r.source), v.Delimiters), false, width)
+		return displayMath(withoutDelimiters(v.Lines().Value(r.source), v.Delimiters), width)
 	case *ast.Paragraph, *ast.TextBlock:
-		return lipgloss.Wrap(r.inlines(n), width, "")
+		return lipgloss.Wrap(strings.TrimSpace(r.inlines(n)), min(width, proseWidth), "")
 	case *ast.Heading:
-		return lipgloss.Wrap(bold.Render(r.inlines(n)), width, "")
+		return lipgloss.Wrap(bold.Render(r.inlines(n)), min(width, proseWidth), "")
 	case *ast.ThematicBreak:
 		return faint.Render(strings.Repeat("─", min(width, 32)))
 	case *ast.FencedCodeBlock:
 		code := v.Lines().Value(r.source)
 		switch strings.ToLower(string(v.Language(r.source))) {
 		case "math":
-			return renderMath(code, false, width)
+			return displayMath(code, width)
 		case "json":
 			code, _ = prettyJSON(code)
 		}
@@ -172,7 +185,13 @@ func (r terminalMarkdown) block(n ast.Node, width int) string {
 				prefix = fmt.Sprintf("%d%c ", i, v.Marker)
 				i++
 			}
+			if n.Parent().Kind() != ast.KindListItem && width >= ansi.StringWidth(prefix)+4 {
+				prefix = "  " + prefix
+			}
 			items = append(items, r.prefixed(item, prefix, strings.Repeat(" ", ansi.StringWidth(prefix)), width))
+		}
+		if !v.IsTight {
+			return strings.Join(items, "\n\n")
 		}
 		return strings.Join(items, "\n")
 	case *ext.Table:
@@ -227,7 +246,9 @@ func (c *chat) render(msg message, width int) string {
 		}
 	}
 	for _, img := range msg.images {
-		parts = append(parts, img.render(width))
+		uri := (&url.URL{Scheme: "file", Path: img.path}).String()
+		label := ansi.SetHyperlink(uri) + img.name + ansi.ResetHyperlink()
+		parts = append(parts, lipgloss.Wrap(label, width, ""))
 	}
 	return strings.Join(parts, "\n")
 }

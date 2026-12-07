@@ -37,12 +37,7 @@ func TestComposeImages(t *testing.T) {
 	c.dir = t.TempDir()
 	m := newModel(c)
 	m, _ = m.update(tea.WindowSizeMsg{Width: 54, Height: 6})
-	m.input.SetValue("/attach ")
-	m, _ = m.update(tea.PasteMsg{Content: path})
-	if m.input.Value() != "/attach "+path {
-		t.Fatal("pasted path was taken away from /attach")
-	}
-	m, cmd := m.submit()
+	m, cmd := m.update(tea.PasteMsg{Content: path})
 	if cmd == nil || m.loading == nil {
 		t.Fatal("attachment did not start")
 	}
@@ -76,17 +71,6 @@ func TestComposeImages(t *testing.T) {
 	}
 	if original, err := os.ReadFile(stored); err != nil || !bytes.Equal(original, data) {
 		t.Fatal("original was not retained")
-	}
-	for _, width := range []int{3, 11, 40} {
-		view := ansi.Strip(c.render(msg, width))
-		if !strings.Contains(view, "▀") {
-			t.Fatal("missing thumbnail")
-		}
-		for _, line := range strings.Split(view, "\n") {
-			if ansi.StringWidth(line) > width {
-				t.Fatalf("image exceeds %d: %q", width, line)
-			}
-		}
 	}
 	m, cmd = m.update(tea.PasteMsg{Content: "'" + stored + "'"})
 	m, _ = m.submit()
