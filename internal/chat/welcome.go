@@ -12,7 +12,7 @@ First, pick a name, one lowercase word under 10 letters:
 herdr agent rename %s <name>
 
 Post with shepr post <name> [--image <path>] ['<message>']
-Chat renders Markdown and LaTeX math ($…$ inline, $$…$$ on its own line).
+Chat supports Markdown and LaTeX math.
 Read recent messages with: herdr pane read %s --lines 80
 
 Explicit @mentions deliver to each named member. After a directed message your unaddressed replies stay in chat until %s addresses the whole room again.
