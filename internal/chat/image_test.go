@@ -31,6 +31,18 @@ func testPNG(t *testing.T) (string, []byte) {
 	return path, encoded.Bytes()
 }
 
+func TestAttachmentPrompt(t *testing.T) {
+	msg := message{author: "rook", images: []attachment{{path: "/room/first chart.png"}, {path: "/room/second.png"}}}
+	const paths = "/room/first chart.png\n/room/second.png"
+	if got := msg.String(); got != "rook: "+paths {
+		t.Fatalf("image-only message: %q", got)
+	}
+	msg.text = "Compare these"
+	if got := msg.String(); got != "rook: Compare these\n"+paths {
+		t.Fatalf("captioned message: %q", got)
+	}
+}
+
 func TestComposeImages(t *testing.T) {
 	path, data := testPNG(t)
 	c := newRoom()

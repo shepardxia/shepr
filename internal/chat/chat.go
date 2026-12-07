@@ -3,7 +3,6 @@ package chat
 
 import (
 	"errors"
-	"fmt"
 	"os"
 	"os/user"
 	"slices"
@@ -48,7 +47,7 @@ func (m message) String() string {
 		parts = append(parts, m.text)
 	}
 	for _, img := range m.images {
-		parts = append(parts, fmt.Sprintf("Attached image %q (%d×%d). Read the original file at %q.", img.name, img.width, img.height, img.path))
+		parts = append(parts, img.path)
 	}
 	return m.author + ": " + strings.Join(parts, "\n")
 }

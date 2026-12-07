@@ -11,9 +11,7 @@ const welcomeText = `You're in %s's group chat (%s).
 First, pick a name, one lowercase word under 10 letters:
 herdr agent rename %s <name>
 
-Send chat replies with: shepr post <name> '<message>'
-Attach images with: shepr post <name> --image <path> [message]
-When a message includes an attached image, open its file path to inspect the original.
+Post with shepr post <name> [--image <path>] ['<message>']
 Chat renders Markdown and LaTeX math ($…$ inline, $$…$$ on its own line).
 Read recent messages with: herdr pane read %s --lines 80
 

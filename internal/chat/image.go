@@ -3,7 +3,6 @@ package chat
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"image"
@@ -28,8 +27,7 @@ const maxImagePixels = 32_000_000
 var errImageTooLarge = fmt.Errorf("image exceeds %d MiB", maxImageBytes>>20)
 
 type attachment struct {
-	name, path    string
-	width, height int
+	name, path string
 }
 
 func fileImage(dir, path string) (attachment, error) {
@@ -73,27 +71,21 @@ func storeImage(dir, name string, data []byte) (attachment, error) {
 	if cfg.Height <= 0 || cfg.Width <= 0 || cfg.Width > maxImagePixels/cfg.Height {
 		return attachment{}, errors.New("image exceeds 32 megapixels or has invalid dimensions")
 	}
-	path := filepath.Join(dir, fmt.Sprintf("%x.%s", sha256.Sum256(data), format))
-	// Publish with a rename so concurrent posts of the same image never expose
-	// a partially written file to an agent.
-	f, err := os.CreateTemp(dir, "image-")
-	if err != nil {
-		return attachment{}, err
-	}
-	defer os.Remove(f.Name())
-	_, err = f.Write(data)
-	closeErr := f.Close()
-	if err != nil {
-		return attachment{}, err
-	}
-	if closeErr != nil {
-		return attachment{}, closeErr
-	}
-	if err = os.Rename(f.Name(), path); err != nil {
-		return attachment{}, err
-	}
 	name = strings.Join(strings.Fields(plainText(name)), " ")
-	return attachment{name, path, cfg.Width, cfg.Height}, nil
+	stem := strings.TrimSuffix(name, filepath.Ext(name))
+	if stem == "" || len(stem) > 200 {
+		stem = "image"
+	}
+	f, err := os.CreateTemp(dir, stem+"-*."+format)
+	if err != nil {
+		return attachment{}, err
+	}
+	_, err = f.Write(data)
+	if err = errors.Join(err, f.Close()); err != nil {
+		os.Remove(f.Name())
+		return attachment{}, err
+	}
+	return attachment{name: name, path: f.Name()}, nil
 }
 
 var errNoClipboardImage = errors.New("clipboard has no image")
