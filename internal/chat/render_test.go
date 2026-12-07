@@ -80,7 +80,9 @@ func TestStructuredBodies(t *testing.T) {
 		{"```json\n{broken\n```", "{broken"},
 		{"| item | value |\n|---|---:|\n| 猫 | a\\|b |", "a|b"},
 		{"# Review\n\n- **first**\n- second", "  • first\n  • second"},
-		{"source\nwrapped  \nhard break", "source wrapped\nhard break"},
+		{"something\nsomething else", "something\nsomething else"},
+		{"source\nwrapped  \nhard break\n\nnext paragraph", "source\nwrapped\nhard break\n\nnext paragraph"},
+		{"1. something\n2. something else\n3. something else else", "  1. something\n  2. something else\n  3. something else else"},
 		{"- first\n\n- second", "  • first\n\n  • second"},
 		{"\x1b[2Jsafe\x1b[31m color\x1b[0m", "safe color"},
 	} {

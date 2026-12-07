@@ -116,10 +116,8 @@ func (r terminalMarkdown) inlines(n ast.Node) string {
 				return s
 			})
 			b.Write(util.UnescapePunctuations([]byte(value)))
-			if v.HardLineBreak() {
+			if v.SoftLineBreak() || v.HardLineBreak() {
 				b.WriteByte('\n')
-			} else if v.SoftLineBreak() {
-				b.WriteByte(' ')
 			}
 		case *ast.CodeSpan:
 			b.WriteString(lipgloss.NewStyle().Foreground(lipgloss.Color("6")).Render(string(v.Text(r.source))))
