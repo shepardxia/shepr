@@ -2,6 +2,7 @@ package chat
 
 import (
 	"context"
+	_ "embed"
 	"errors"
 	"fmt"
 	"image"
@@ -23,7 +24,6 @@ import (
 	"github.com/caelyreth/untie/source"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/ansi/kitty"
-	"github.com/go-fonts/latin-modern/lmmath"
 )
 
 // An actual reply lets text-only terminals and panes with graphics disabled
@@ -42,8 +42,13 @@ type paneMath struct {
 	ink          color.NRGBA
 }
 
+// Lete Sans Math 0.63, from CTAN. See fonts/LICENSE.txt.
+//
+//go:embed fonts/LeteSansMath.otf
+var mathFont []byte
+
 var mathEngine = sync.OnceValues(func() (*untie.Renderer, error) {
-	fonts, err := untie.LoadMathFont(lmmath.TTF)
+	fonts, err := untie.LoadMathFont(mathFont)
 	if err != nil {
 		return nil, err
 	}
@@ -79,14 +84,17 @@ func (r terminalMarkdown) typeset(formula string, width int, inline bool) string
 	if inline {
 		mode = untie.Inline
 	}
-	req := untie.RenderRequest{Mode: mode, Style: untie.Style{Size: float32(ch), GenerateAlt: inline}}
+	// Cell height includes line leading. Infer a body em from the monospace
+	// advance, capped by the row height for tightly spaced terminals.
+	em := min(float32(cw)/0.6, 0.75*float32(ch))
+	req := untie.RenderRequest{Mode: mode, Style: untie.Style{Size: em, GenerateAlt: inline}}
 	layout := func() *display.Box {
 		res, err := engine.Render(context.Background(), formula, req)
 		if err != nil {
 			return nil
 		}
 		for _, diag := range res.Diagnostics {
-			if diag.Severity == source.SeverityError {
+			if diag.Severity == source.SeverityError || diag.Code == source.CodeMissingGlyph {
 				return nil
 			}
 		}
@@ -95,6 +103,9 @@ func (r terminalMarkdown) typeset(formula string, width int, inline bool) string
 	box := layout()
 	if box == nil {
 		return ""
+	}
+	if inline && isMathWord(box) {
+		return box.Alt.Text
 	}
 	if r.math.graphics && width > 0 {
 		if px := float32(width * cw); !inline && box.Bounds().Width > px {
@@ -108,7 +119,11 @@ func (r terminalMarkdown) typeset(formula string, width int, inline bool) string
 		}
 	}
 	if inline {
-		return mathItalic.Render(box.Alt.Text)
+		// A linear transcription such as A_e^′ loses the grouping of A_{e'}.
+		if strings.ContainsAny(box.Alt.Text, "^_") {
+			return formula
+		}
+		return box.Alt.Text
 	}
 	if r.dir == "" {
 		return ""
@@ -120,30 +135,77 @@ func (r terminalMarkdown) typeset(formula string, width int, inline bool) string
 	return lipgloss.Wrap(formula, width, "") + "\n" + link
 }
 
+// A variable, function reference like N(x), or Unicode power can be a text
+// run. Leave math alphabets, named operators and shaped constructs to TeX.
+func isMathWord(box *display.Box) bool {
+	// The typesetter marks infix operators as break opportunities. Their
+	// surrounding TeX spacing is lost in the alternative text.
+	return len(box.Breaks) == 0 && box.Alt.Description != nil &&
+		!strings.ContainsAny(box.Alt.Text, "^_") && nativeInline(box.Alt.Description.Root)
+}
+
+func nativeInline(n display.AltNode) bool {
+	switch n.Kind {
+	case display.AltKindRow, display.AltKindGlyph, display.AltKindText, display.AltKindSpace, display.AltKindScripts:
+		if n.Variant != "" && n.Variant != display.AltVariantNormal {
+			return false
+		}
+		for _, part := range n.Parts {
+			if !nativeInline(part.Node) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+// Fit the glyphs to one terminal baseline without resizing them. The returned
+// origin positions the supersampled raster, including its antialiasing pad.
+func inlinePlacement(box *display.Box, cw, ch, pad int) (int, image.Point) {
+	if len(box.Items) == 0 {
+		return 0, image.Point{}
+	}
+	baseline := float32(math.Round(0.78 * float64(ch)))
+	left, right := box.Items[0].Bound.X, box.Items[0].Bound.X
+	for _, item := range box.Items {
+		ink := item.Bound
+		if baseline+ink.Y < 0 || baseline+ink.Y+ink.Height > float32(ch) {
+			return 0, image.Point{}
+		}
+		left, right = min(left, ink.X), max(right, ink.X+ink.Width)
+	}
+	// Round the advance to the nearest cell that still fits the ink. Rounding
+	// up unconditionally can leave an entire blank cell before punctuation.
+	cols := max(math.Round(float64(box.Width)/float64(cw)), math.Ceil(float64(right-left)/float64(cw)))
+	advance := float32(cols) * float32(cw)
+	start := min(max((advance-box.Width)/2, -left), advance-right)
+	b := box.Bounds()
+	origin := image.Pt(int(math.Round(2*float64(b.X+start)))-2*pad, int(math.Round(2*float64(b.Y+baseline)))-2*pad)
+	return int(cols), origin
+}
+
 func (p *paneMath) place(box *display.Box, width, cw, ch int, inline bool, uploads *strings.Builder) string {
 	b := box.Bounds()
 	if b.Width <= 0 || b.Height <= 0 {
 		return ""
 	}
-	// Leave one pixel for antialiasing at the edges of a display equation.
-	pad := 1
+	const pad = 1 // antialiasing at the image boundary
+	const maxPixels = 2_000_000
+	cols, rows, scale := 0, 1, 1.0
+	var origin image.Point
 	if inline {
-		pad = 0
-	}
-	scale := min(1.0, float64(width*cw-2*pad)/float64(b.Width))
-	if inline {
-		scale = min(scale, float64(ch)/float64(b.Height))
+		if b.Width*b.Height > maxPixels {
+			return ""
+		}
+		cols, origin = inlinePlacement(box, cw, ch, pad)
+	} else {
+		scale = min(1, float64(width*cw-2*pad)/float64(b.Width))
+		cols = min(width, int(math.Ceil((float64(b.Width)*scale+2*pad)/float64(cw))))
+		rows = int(math.Ceil((float64(b.Height)*scale + 2*pad) / float64(ch)))
 	}
 	// Below this size subscripts become hard to read. Keep a full-size drawing.
-	cols := min(width, int(math.Ceil((float64(b.Width)*scale+float64(2*pad))/float64(cw))))
-	rows := int(math.Ceil((float64(b.Height)*scale + float64(2*pad)) / float64(ch)))
-	if inline {
-		// Round to the nearest advance so punctuation can follow a one-cell variable.
-		cols = max(1, int(math.Round(float64(b.Width)*scale/float64(cw))))
-		scale = min(scale, float64(cols*cw)/float64(b.Width))
-		rows = 1
-	}
-	if scale < 0.75 || cols < 1 || cols > min(width, 255) || rows < 1 || rows > 255 || cols*cw*rows*ch > 2_000_000 {
+	if scale < 0.75 || cols < 1 || cols > min(width, 255) || rows < 1 || rows > 255 || cols*cw*rows*ch > maxPixels {
 		return ""
 	}
 	opts := raster.DefaultOptions()
@@ -159,12 +221,10 @@ func (p *paneMath) place(box *display.Box, width, cw, ch int, inline bool, uploa
 	// Pad to whole cells so the terminal never stretches one axis. Inline
 	// boxes share a text baseline, even for a lone comma or a descender.
 	canvas := image.NewRGBA(image.Rect(0, 0, 2*cols*cw, 2*rows*ch))
-	room := max(0, canvas.Rect.Dy()-ink.Rect.Dy())
-	top := room / 2
-	if inline {
-		top = min(room, max(0, int(math.Round(2*(0.78*float64(ch)+float64(b.Y)*scale)))))
+	if !inline {
+		origin.Y = (canvas.Rect.Dy() - ink.Rect.Dy()) / 2
 	}
-	draw.Draw(canvas, ink.Rect.Add(image.Pt(0, top)), ink, image.Point{}, draw.Src)
+	draw.Draw(canvas, ink.Rect.Add(origin), ink, image.Point{}, draw.Src)
 	id := int((firstImageID+imageSerial.Add(1))%0xffffff) + 1
 	placement := kitty.Options{
 		Action: kitty.TransmitAndPut, Format: kitty.PNG, Transmission: kitty.Direct,

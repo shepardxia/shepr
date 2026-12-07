@@ -23,7 +23,6 @@ import (
 
 var markdown = goldmark.New(goldmark.WithExtensions(extension.Table, roomMath{}))
 var bold = lipgloss.NewStyle().Bold(true)
-var mathItalic = lipgloss.NewStyle().Italic(true)
 
 // Limit the reading width of prose. Tables, code and equations use the pane.
 const proseWidth = 92
@@ -150,17 +149,26 @@ func (r terminalMarkdown) blocks(n ast.Node, width int) string {
 		tight = list.IsTight
 	}
 	for child := n.FirstChild(); child != nil; child = child.NextSibling() {
-		if child != n.FirstChild() {
+		if prev := child.PreviousSibling(); prev != nil {
 			b.WriteByte('\n')
-			// Keep a list with its introductory line. Other blocks have their
-			// own paragraph spacing, including paragraphs reconstructed by the math parser.
-			if !tight && (child.Kind() != ast.KindList || child.HasBlankPreviousLines()) {
+			// A displayed equation sits between the lines it belongs to.
+			if !tight && !r.isDisplayMath(prev) && !r.isDisplayMath(child) && (child.Kind() != ast.KindList || child.HasBlankPreviousLines()) {
 				b.WriteByte('\n')
 			}
 		}
 		b.WriteString(r.block(child, width))
 	}
 	return b.String()
+}
+
+func (r terminalMarkdown) isDisplayMath(n ast.Node) bool {
+	switch v := n.(type) {
+	case *pass.PassthroughBlock:
+		return true
+	case *ast.FencedCodeBlock:
+		return strings.EqualFold(string(v.Language(r.source)), "math")
+	}
+	return false
 }
 
 func (r terminalMarkdown) block(n ast.Node, width int) string {

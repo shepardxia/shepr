@@ -10,7 +10,6 @@ require (
 	github.com/caelyreth/untie v0.5.1
 	github.com/charmbracelet/ultraviolet v0.0.0-20261008173134-6b8d4baf91b4
 	github.com/charmbracelet/x/ansi v0.11.9
-	github.com/go-fonts/latin-modern v0.3.3
 	github.com/gohugoio/hugo-goldmark-extensions/passthrough v0.6.0
 	github.com/yuin/goldmark v1.8.6
 	golang.org/x/image v0.47.0

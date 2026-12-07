@@ -14,6 +14,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/ansi/kitty"
+	xdraw "golang.org/x/image/draw"
 )
 
 func TestRoomMath(t *testing.T) {
@@ -52,8 +53,19 @@ C_e[x,Y] &\to \texttt{(}\,r\,A_{e'}[y,\,N(y)\setminus\{x\}]\,\texttt{)}\,C_e[x,\
 	for _, width := range []int{40, 80, 208} {
 		got := c.layout(c.transcript[0]).render(width)
 		visible := ansi.Strip(got)
-		if !strings.ContainsRune(visible, kitty.Placeholder) || !strings.Contains(visible, "Rules:\n\n") || !strings.HasSuffix(visible, "\n\nEnd.") {
+		_, body, found := strings.Cut(visible, "Rules:\n")
+		grid, ok := strings.CutSuffix(body, "\nEnd.")
+		if !found || !ok {
 			t.Fatalf("unexpected formula layout at %d: %q", width, visible)
+		}
+		rows := strings.Split(grid, "\n")
+		if len(rows) < 4 || len(rows) > 5 {
+			t.Fatalf("four aligned rules occupy %d terminal rows at width %d", len(rows), width)
+		}
+		for _, row := range rows {
+			if !strings.ContainsRune(row, kitty.Placeholder) {
+				t.Fatalf("empty row around the rules at width %d", width)
+			}
 		}
 		for line := range strings.SplitSeq(visible, "\n") {
 			if ansi.StringWidth(line) > width {
@@ -62,9 +74,12 @@ C_e[x,Y] &\to \texttt{(}\,r\,A_{e'}[y,\,N(y)\setminus\{x\}]\,\texttt{)}\,C_e[x,\
 		}
 		// Inspect the actual pixel payload that the pane receives.
 		img := formulaPNG(t, got)
-		if width < 80 {
-			continue
-		}
+		// Review the equation at its actual size in the room. The Kitty
+		// payload is supersampled for high-density screens.
+		size := image.Rect(0, 0, strings.Count(rows[0], string(kitty.Placeholder))*c.math.cellW, len(rows)*c.math.cellH)
+		a := image.NewRGBA(size)
+		draw.Draw(a, a.Rect, image.NewUniform(color.RGBA{21, 26, 32, 255}), image.Point{}, draw.Src)
+		xdraw.CatmullRom.Scale(a, a.Rect, img, img.Bounds(), draw.Over, nil)
 		f, err := os.Open("testdata/aligned-grammar.png")
 		if err != nil {
 			t.Fatal(err)
@@ -74,12 +89,49 @@ C_e[x,Y] &\to \texttt{(}\,r\,A_{e'}[y,\,N(y)\setminus\{x\}]\,\texttt{)}\,C_e[x,\
 		if err != nil {
 			t.Fatal(err)
 		}
-		a, b := image.NewRGBA(img.Bounds()), image.NewRGBA(want.Bounds())
-		draw.Draw(a, a.Rect, image.NewUniform(color.RGBA{21, 26, 32, 255}), image.Point{}, draw.Src)
-		draw.Draw(a, a.Rect, img, image.Point{}, draw.Over)
+		b := image.NewRGBA(want.Bounds())
 		draw.Draw(b, b.Rect, want, image.Point{}, draw.Src)
 		if a.Rect != b.Rect || !bytes.Equal(a.Pix, b.Pix) {
 			t.Fatal("the typeset rules differ from the reviewed rendering")
+		}
+	}
+}
+
+func TestNativeInlineMath(t *testing.T) {
+	c := newRoom()
+	c.math = paneMath{graphics: true, cellW: 12, cellH: 27}
+	if err := c.receive(message{author: "fen", text: `At $x^2$ the neighbors are $N(x)$ in $T$.`}); err != nil {
+		t.Fatal(err)
+	}
+	got := c.layout(c.transcript[0]).render(80)
+	if strings.Contains(got, "\x1b_G") || !strings.HasSuffix(ansi.Strip(got), "At x² the neighbors are N(x) in T.") {
+		t.Fatalf("simple inline math should use terminal text: %q", ansi.Strip(got))
+	}
+}
+
+func TestInlineMathAtTextSize(t *testing.T) {
+	for _, cell := range []image.Point{{X: 8, Y: 16}, {X: 12, Y: 27}, {X: 16, Y: 36}} {
+		for _, tc := range []struct {
+			expr    string
+			drawing bool
+		}{
+			{`A_{e'}`, true},
+			{`y\in Y`, true},
+			{`\dfrac{a^2}{\sqrt{x}}`, false},
+		} {
+			var uploads strings.Builder
+			r := terminalMarkdown{math: paneMath{graphics: true, cellW: cell.X, cellH: cell.Y}, uploads: &uploads}
+			line := r.typeset(tc.expr, 80, true)
+			if line == "" || strings.Contains(line, "\n") || (uploads.Len() > 0) != tc.drawing {
+				t.Errorf("%s at %v: unexpected inline layout %q", tc.expr, cell, line)
+			} else if tc.drawing {
+				if formulaPNG(t, uploads.String()).Bounds().Dy() != 2*cell.Y {
+					t.Errorf("%s uses more than one text row at %v", tc.expr, cell)
+				}
+				if tc.expr == `y\in Y` && cell == (image.Point{X: 12, Y: 27}) && ansi.StringWidth(line) != 4 {
+					t.Errorf("inline relation reserves extra space before punctuation")
+				}
+			}
 		}
 	}
 }
