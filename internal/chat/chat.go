@@ -61,6 +61,7 @@ const (
 // captured arguments and return results; they never read or change this state.
 type chat struct {
 	tab, self, dir string
+	math           paneMath
 	agents         map[string]*agent
 	colors         map[string]int
 	transcript     []message

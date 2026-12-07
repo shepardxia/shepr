@@ -30,7 +30,10 @@ a line. Enter sends.
 The chat renders Markdown tables, including pipe-separated rows without a
 delimiter line, and stacks fields in narrow panes. JSON is pretty-printed.
 Use `$…$` for inline LaTeX, `$$…$$` for display math, or a fenced `math`
-block. Agents receive the original text.
+block. Shepr typesets equations in Latin Modern Math in graphics-capable
+panes. When a display equation cannot fit legibly or the terminal only
+supports text, its source includes a link to the full-size equation.
+Agents receive the original text.
 
 In Shepr, Ctrl+V reads a screenshot from the clipboard. For text and image
 paths, use your terminal’s paste shortcut (⌘V on macOS). Press Enter to send.

@@ -1,10 +1,19 @@
 package chat
 
 import (
+	"bytes"
+	"encoding/base64"
+	"image"
+	"image/color"
+	"image/draw"
+	"image/png"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/charmbracelet/x/ansi/kitty"
 )
 
 func TestRoomMath(t *testing.T) {
@@ -13,11 +22,11 @@ func TestRoomMath(t *testing.T) {
 		want   []string
 	}{
 		{"Before $x^2$ after.", []string{"Before x² after."}},
-		{"before\n$$\\frac{1}{2}$$\nafter", []string{"before", "─", "after"}},
-		{"$$\n\\frac{1}{2}\n$$\nafter", []string{"1", "─", "2", "after"}},
+		{"before\n$$\\frac{1}{2}$$\nafter", []string{"before", `\frac{1}{2}`, "after"}},
+		{"$$\n\\frac{1}{2}\n$$\nafter", []string{`\frac{1}{2}`, "after"}},
 		{"A `$x^2$` costs $2 or $3.", []string{"$x^2$", "$2 or $3."}},
 		{"```tex\n$x^2$\n```", []string{"$x^2$"}},
-		{"```math\nx^2\n```", []string{"x²"}},
+		{"```math\nx^2\n```", []string{"x^2"}},
 	} {
 		got := rendered(t, tc.source, 40)
 		for _, want := range tc.want {
@@ -35,51 +44,109 @@ A_e[x,Y] &\to e\,C_e[x,Y]\\
 C_e[x,\varnothing] &\to \varepsilon\\
 C_e[x,Y] &\to \texttt{(}\,r\,A_{e'}[y,\,N(y)\setminus\{x\}]\,\texttt{)}\,C_e[x,\,Y\setminus\{y\}]
 \end{aligned}$$`
+	c := newRoom()
+	c.math = paneMath{graphics: true, cellW: 12, cellH: 27}
+	if err := c.receive(message{author: "fen", text: "Rules:\n\n" + rules + "\n\nEnd."}); err != nil {
+		t.Fatal(err)
+	}
 	for _, width := range []int{40, 80, 208} {
-		got := rendered(t, "Rules:\n\n"+rules+"\n\nFor each $c$.\n\nEnd.", width)
-		blocks := strings.Split(got, "\n\n")
-		if len(blocks) != 4 || blocks[0] != "Rules:" || blocks[2] != "For each c." || blocks[3] != "End." {
-			t.Fatalf("unexpected paragraph layout at %d:\n%s", width, got)
+		got := c.layout(c.transcript[0]).render(width)
+		visible := ansi.Strip(got)
+		if !strings.ContainsRune(visible, kitty.Placeholder) || !strings.Contains(visible, "Rules:\n\n") || !strings.HasSuffix(visible, "\n\nEnd.") {
+			t.Fatalf("unexpected formula layout at %d: %q", width, visible)
 		}
-		equations := strings.Split(blocks[1], "\n")
-		if !strings.Contains(blocks[1], "A_c[") || !strings.Contains(blocks[1], "A_{e'}[") {
-			t.Fatalf("detached script at %d:\n%s", width, got)
-		}
-		for _, line := range equations {
+		for line := range strings.SplitSeq(visible, "\n") {
 			if ansi.StringWidth(line) > width {
-				t.Fatalf("equation overflows %d cells: %q", width, line)
+				t.Fatalf("equation exceeds %d columns", width)
 			}
 		}
-		if width == 40 {
-			if len(equations) < 5 || !strings.HasPrefix(equations[4], "    ") {
-				t.Fatalf("missing equation continuation:\n%s", got)
-			}
+		// Inspect the actual pixel payload that the pane receives.
+		img := formulaPNG(t, got)
+		if width < 80 {
 			continue
 		}
-		if len(equations) != 4 {
-			t.Fatalf("expected four rules at %d:\n%s", width, got)
+		f, err := os.Open("testdata/aligned-grammar.png")
+		if err != nil {
+			t.Fatal(err)
 		}
-		column := -1
-		for _, line := range equations {
-			left, _, ok := strings.Cut(line, "→")
-			pos := ansi.StringWidth(left)
-			if !ok || (column >= 0 && pos != column) {
-				t.Fatalf("misaligned rules at %d:\n%s", width, got)
-			}
-			column = pos
+		want, err := png.Decode(f)
+		f.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		a, b := image.NewRGBA(img.Bounds()), image.NewRGBA(want.Bounds())
+		draw.Draw(a, a.Rect, image.NewUniform(color.RGBA{21, 26, 32, 255}), image.Point{}, draw.Src)
+		draw.Draw(a, a.Rect, img, image.Point{}, draw.Over)
+		draw.Draw(b, b.Rect, want, image.Point{}, draw.Src)
+		if a.Rect != b.Rect || !bytes.Equal(a.Pix, b.Pix) {
+			t.Fatal("the typeset rules differ from the reviewed rendering")
 		}
 	}
 }
 
-func TestMatrixThatExceedsPane(t *testing.T) {
-	const matrix = `\begin{bmatrix}12345&67890\\11111&22222\end{bmatrix}`
-	wide := rendered(t, "$$"+matrix+"$$", 40)
-	if strings.Contains(wide, "bmatrix") || !strings.Contains(wide, "67890") {
-		t.Fatalf("matrix failed to typeset:\n%s", wide)
+func formulaPNG(t *testing.T, msg string) image.Image {
+	t.Helper()
+	var data strings.Builder
+	for chunk := range strings.SplitSeq(msg, "\x1b\\") {
+		if params, payload, ok := strings.Cut(chunk, ";"); ok && strings.HasPrefix(params, "\x1b_G") {
+			data.WriteString(payload)
+		}
 	}
-	narrow := rendered(t, "$$"+matrix+"$$", 16)
-	if strings.Join(strings.Fields(narrow), "") != matrix {
-		t.Fatalf("oversized matrix lost its notation:\n%s", narrow)
+	img, err := png.Decode(base64.NewDecoder(base64.StdEncoding, strings.NewReader(data.String())))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return img
+}
+
+func TestMathWithoutGraphicsOrRoomToFit(t *testing.T) {
+	const matrix = `\begin{bmatrix}12345&67890\\11111&22222\end{bmatrix}`
+	for _, graphics := range []bool{true, false} {
+		c := newRoom()
+		c.dir = t.TempDir()
+		c.math.graphics = graphics
+		if err := c.receive(message{author: "fen", text: "$$" + matrix + "$$"}); err != nil {
+			t.Fatal(err)
+		}
+		got := c.layout(c.transcript[0]).render(6)
+		files, err := filepath.Glob(filepath.Join(c.dir, "*.svg"))
+		if err != nil || len(files) != 1 || !strings.Contains(got, "file://") || strings.ContainsRune(got, kitty.Placeholder) {
+			t.Fatalf("expected a full-size equation link, got %q, %v", got, files)
+		}
+		svg, err := os.ReadFile(files[0])
+		if err != nil || !bytes.Contains(svg, []byte("<path")) {
+			t.Fatal("missing equation glyphs in SVG")
+		}
+	}
+}
+
+func TestInlineEquationWrapping(t *testing.T) {
+	c := newRoom()
+	c.math = paneMath{graphics: true, cellW: 12, cellH: 27}
+	for _, tc := range []struct {
+		text    string
+		graphic bool
+	}{
+		{"Near the edge $A_{e'}$ here.", true},
+		{"oneverylongidentifier$A_{e'}$tail", false},
+	} {
+		if err := c.receive(message{author: "fen", text: tc.text}); err != nil {
+			t.Fatal(err)
+		}
+		got := c.layout(c.transcript[len(c.transcript)-1]).render(15)
+		body := ansi.Strip(got)
+		if strings.ContainsRune(body, kitty.Placeholder) != tc.graphic {
+			t.Fatalf("wrong inline layout: %q", body)
+		}
+		rows := 0
+		for line := range strings.SplitSeq(body, "\n") {
+			if strings.ContainsRune(line, kitty.Placeholder) {
+				rows++
+			}
+		}
+		if rows > 1 {
+			t.Fatalf("inline image was split between rows: %q", body)
+		}
 	}
 }
 

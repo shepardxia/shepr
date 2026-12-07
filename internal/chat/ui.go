@@ -2,6 +2,7 @@ package chat
 
 import (
 	"fmt"
+	"image/color"
 	"slices"
 	"strings"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"charm.land/bubbles/v2/textarea"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/shepardxia/shepr/internal/herdr"
@@ -119,7 +121,9 @@ func newModel(c *chat) model {
 	return model{c: c, input: in}
 }
 
-func (m model) Init() tea.Cmd { return pollRoster }
+func (m model) Init() tea.Cmd {
+	return tea.Batch(pollRoster, tea.RequestForegroundColor, tea.Raw(mathGraphicsQuery+ansi.WindowOp(16)))
+}
 
 type printedMsg struct{}
 
@@ -135,16 +139,38 @@ func (m *model) printNew() tea.Cmd {
 		return nil
 	}
 	count := min(int(m.c.revision-m.printed), len(m.c.transcript))
-	var blocks []string
+	layouts := make([]messageLayout, 0, count)
 	for _, msg := range m.c.transcript[len(m.c.transcript)-count:] {
-		blocks = append(blocks, m.c.render(msg, max(m.width-1, 1)))
+		layouts = append(layouts, m.c.layout(msg))
 	}
+	width := max(m.width-1, 1)
 	m.printed, m.printing = m.c.revision, true
-	return tea.Sequence(tea.Println(strings.Join(blocks, "\n")), func() tea.Msg { return printedMsg{} })
+	return tea.Sequence(func() tea.Msg {
+		blocks := make([]string, len(layouts))
+		for i, layout := range layouts {
+			blocks[i] = layout.render(width)
+		}
+		return tea.Println(strings.Join(blocks, "\n"))()
+	}, func() tea.Msg { return printedMsg{} })
 }
 
 func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 	switch msg := msg.(type) {
+	case uv.KittyGraphicsEvent:
+		if msg.Options.ID == mathQueryID {
+			m.c.math.graphics = string(msg.Payload) == "OK"
+		}
+		return m, nil
+	case uv.CellSizeEvent:
+		if msg.Width > 0 && msg.Width <= 256 && msg.Height > 0 && msg.Height <= 256 {
+			m.c.math.cellW, m.c.math.cellH = msg.Width, msg.Height
+		}
+		return m, nil
+	case tea.ForegroundColorMsg:
+		if msg.Color != nil {
+			m.c.math.ink = color.NRGBAModel.Convert(msg.Color).(color.NRGBA)
+		}
+		return m, nil
 	case printedMsg:
 		m.printing = false
 		return m, nil

@@ -16,7 +16,7 @@ func rendered(t *testing.T, s string, width int) string {
 	if err := c.receive(message{author: "tester", text: s}); err != nil {
 		t.Fatal(err)
 	}
-	lines := strings.SplitN(ansi.Strip(c.render(c.transcript[0], width)), "\n", 3)
+	lines := strings.SplitN(ansi.Strip(c.layout(c.transcript[0]).render(width)), "\n", 3)
 	return lines[2]
 }
 
@@ -127,7 +127,7 @@ func TestNarrowPaneResize(t *testing.T) {
 			if h := strings.Count(m.View().Content, "\n") + 1; h > height {
 				t.Errorf("input height %d at %dx%d", h, width, height)
 			}
-			for _, view := range []string{m.View().Content, c.render(c.transcript[0], width)} {
+			for _, view := range []string{m.View().Content, c.layout(c.transcript[0]).render(width)} {
 				for _, line := range strings.Split(ansi.Strip(view), "\n") {
 					if w := ansi.StringWidth(line); w > width {
 						t.Fatalf("width %d at %dx%d: %q", w, width, height, line)

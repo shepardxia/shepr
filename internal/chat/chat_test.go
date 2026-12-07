@@ -177,7 +177,7 @@ func TestInputAndMessageLayout(t *testing.T) {
 	for _, width := range []int{40, 24, 60} {
 		m, _ = m.Update(tea.WindowSizeMsg{Width: width, Height: 12})
 		c := m.(model).c
-		words := strings.Fields(ansi.Strip(c.render(c.transcript[0], width-1)))
+		words := strings.Fields(ansi.Strip(c.layout(c.transcript[0]).render(width - 1)))
 		if len(words) < 2 || strings.Join(words[2:], " ") != text {
 			t.Fatalf("clipped at width %d: %v", width, words)
 		}

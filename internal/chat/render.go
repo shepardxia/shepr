@@ -11,6 +11,7 @@ import (
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/charmbracelet/x/ansi/kitty"
 	pass "github.com/gohugoio/hugo-goldmark-extensions/passthrough"
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
@@ -88,8 +89,12 @@ func (b markdownBody) mentions() []string {
 }
 
 type terminalMarkdown struct {
-	source []byte
-	names  map[string]lipgloss.Style
+	source      []byte
+	names       map[string]lipgloss.Style
+	math        paneMath
+	dir         string
+	uploads     *strings.Builder
+	inlineWidth int
 }
 
 func (r terminalMarkdown) inlines(n ast.Node) string {
@@ -97,7 +102,12 @@ func (r terminalMarkdown) inlines(n ast.Node) string {
 	for child := n.FirstChild(); child != nil; child = child.NextSibling() {
 		switch v := child.(type) {
 		case *pass.PassthroughInline:
-			b.WriteString(mathItalic.Render(inlineMath(withoutDelimiters(v.Segment.Value(r.source), v.Delimiters))))
+			expr := withoutDelimiters(v.Segment.Value(r.source), v.Delimiters)
+			formula := r.typeset(string(expr), r.inlineWidth, true)
+			if formula == "" {
+				formula = "$" + string(expr) + "$"
+			}
+			b.WriteString(formula)
 		case *ast.Text:
 			value := mentionRe.ReplaceAllStringFunc(string(v.Value(r.source)), func(s string) string {
 				lead, name, _ := strings.Cut(s, "@")
@@ -156,18 +166,16 @@ func (r terminalMarkdown) blocks(n ast.Node, width int) string {
 func (r terminalMarkdown) block(n ast.Node, width int) string {
 	switch v := n.(type) {
 	case *pass.PassthroughBlock:
-		return displayMath(withoutDelimiters(v.Lines().Value(r.source), v.Delimiters), width)
-	case *ast.Paragraph, *ast.TextBlock:
-		return lipgloss.Wrap(strings.TrimSpace(r.inlines(n)), min(width, proseWidth), "")
-	case *ast.Heading:
-		return lipgloss.Wrap(bold.Render(r.inlines(n)), min(width, proseWidth), "")
+		return r.displayMath(withoutDelimiters(v.Lines().Value(r.source), v.Delimiters), width)
+	case *ast.Paragraph, *ast.TextBlock, *ast.Heading:
+		return r.paragraph(n, min(width, proseWidth))
 	case *ast.ThematicBreak:
 		return faint.Render(strings.Repeat("─", min(width, 32)))
 	case *ast.FencedCodeBlock:
 		code := v.Lines().Value(r.source)
 		switch strings.ToLower(string(v.Language(r.source))) {
 		case "math":
-			return displayMath(code, width)
+			return r.displayMath(code, width)
 		case "json":
 			code, _ = prettyJSON(code)
 		}
@@ -200,6 +208,31 @@ func (r terminalMarkdown) block(n ast.Node, width int) string {
 	return r.blocks(n, width)
 }
 
+func (r terminalMarkdown) paragraph(n ast.Node, width int) string {
+	r.inlineWidth = width
+	uploads := r.uploads
+	var local strings.Builder
+	r.uploads = &local
+	s := strings.TrimSpace(r.inlines(n))
+	// A formula is one word for wrapping. If the author joined it to a
+	// longer word that must be hard-wrapped, use the text form in that paragraph.
+	if local.Len() > 0 {
+		for line := range strings.SplitSeq(ansi.Wordwrap(s, width, ""), "\n") {
+			if strings.ContainsRune(line, kitty.Placeholder) && ansi.StringWidth(line) > width {
+				r.inlineWidth = 0
+				s = strings.TrimSpace(r.inlines(n))
+				local.Reset()
+				break
+			}
+		}
+		uploads.WriteString(local.String())
+	}
+	if n.Kind() == ast.KindHeading {
+		s = bold.Render(s)
+	}
+	return lipgloss.Wrap(s, width, "")
+}
+
 func (r terminalMarkdown) prefixed(n ast.Node, first, rest string, width int) string {
 	w := ansi.StringWidth(first)
 	if w+2 > width {
@@ -220,21 +253,37 @@ func literal(source []byte, width int) string {
 	return ansi.Hardwrap(strings.TrimSuffix(string(source), "\n"), width, true)
 }
 
-func (c *chat) render(msg message, width int) string {
-	if width <= 1 {
-		return singleColumn(c.render(msg, 2))
+type messageLayout struct {
+	terminalMarkdown
+	msg    message
+	author lipgloss.Style
+}
+
+// Snapshot the room on the UI loop. Typesetting this message may continue
+// while the roster changes or the user edits their next message.
+func (c *chat) layout(msg message) messageLayout {
+	r := terminalMarkdown{source: msg.body.source, names: map[string]lipgloss.Style{}, math: c.math, dir: c.dir}
+	for _, a := range c.members() {
+		r.names[strings.ToLower(a.Handle())] = c.nameStyle(a.Handle(), a.PaneID)
 	}
+	return messageLayout{r, msg, c.nameStyle(msg.author, msg.pane)}
+}
+
+func (l messageLayout) render(width int) string {
+	if width <= 1 {
+		return singleColumn(l.render(2))
+	}
+	msg := l.msg
 	if msg.audience == noteAudience {
 		indent := strings.Repeat(" ", min(2, width-2))
 		return faint.Render(indent + strings.ReplaceAll(lipgloss.Wrap(strings.ReplaceAll(msg.text, "\t", "    "), width-len(indent), ""), "\n", "\n"+indent))
 	}
-	head := c.nameStyle(msg.author, msg.pane).Render(msg.author) + "  " + faint.Render(msg.at.Format("15:04"))
+	head := l.author.Render(msg.author) + "  " + faint.Render(msg.at.Format("15:04"))
 	parts := []string{"", lipgloss.Wrap(head, width, "")}
+	var uploads strings.Builder
 	if msg.text != "" {
-		r := terminalMarkdown{source: msg.body.source, names: map[string]lipgloss.Style{}}
-		for _, a := range c.members() {
-			r.names[strings.ToLower(a.Handle())] = c.nameStyle(a.Handle(), a.PaneID)
-		}
+		r := l.terminalMarkdown
+		r.uploads = &uploads
 		if msg.body.root == nil {
 			parts = append(parts, literal(r.source, width))
 		} else {
@@ -250,7 +299,7 @@ func (c *chat) render(msg message, width int) string {
 		label := ansi.SetHyperlink(uri) + img.name + ansi.ResetHyperlink()
 		parts = append(parts, lipgloss.Wrap(label, width, ""))
 	}
-	return strings.Join(parts, "\n")
+	return uploads.String() + strings.Join(parts, "\n")
 }
 
 // Fall back to a replacement glyph for an indivisible two-cell grapheme.
