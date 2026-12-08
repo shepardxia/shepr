@@ -34,7 +34,8 @@ delimiter line, and stacks fields in narrow panes. JSON is pretty-printed.
 Use `$…$` for inline LaTeX, `$$…$$` for display math, or a fenced `math`
 block. Graphics-capable panes use MathJax’s TeX serif font at the room’s
 text size. Expressions that cannot fit legibly, and panes without graphics,
-show the authored TeX.
+show the authored TeX. To copy a typeset equation, press F2 to show the message
+source and drag over the LaTeX. Press F2 again to return to the formatted chat.
 Agents receive the original text.
 
 In Shepr, Ctrl+V reads a screenshot from the clipboard. Your terminal’s paste

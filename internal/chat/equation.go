@@ -24,22 +24,16 @@ var mathGraphicsQuery = ansi.KittyGraphics([]byte("AAAA"), "a=q", fmt.Sprintf("i
 var firstImageID = rand.Uint32()
 var imageSerial atomic.Uint32
 
-type paneMath struct {
-	graphics     bool
-	cellW, cellH int
-	ink          color.NRGBA
-}
-
 func (r *formatter) typeset(formula string, width int, inline bool) string {
-	if !r.math.graphics || width <= 0 || len(formula) > 16<<10 {
+	if !r.display.graphics || width <= 0 || len(formula) > 16<<10 {
 		return ""
 	}
-	cw, ch := r.math.cellW, r.math.cellH
+	cw, ch := r.display.cellW, r.display.cellH
 	if cw <= 0 || ch <= 0 {
 		cw, ch = 10, 20
 	}
 	em := min(float64(cw)/0.6, float64(ch)*0.75)
-	ink := r.math.ink
+	ink := r.display.ink
 	if ink.A == 0 {
 		ink = color.NRGBA{R: 220, G: 220, B: 220, A: 255}
 	}

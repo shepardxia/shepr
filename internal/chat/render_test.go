@@ -47,7 +47,7 @@ func TestReadHistoryWhileComposing(t *testing.T) {
 func TestAlignedEquation(t *testing.T) {
 	source := `$$\begin{aligned}{\color{red}A_\alpha \to B_\alpha} && c\in E \\ S && {\color{blue}D_i \in X}\end{aligned}$$`
 	var wire, data strings.Builder
-	new(chat).render(message{text: source}, 80, paneMath{graphics: true, cellW: 12, cellH: 27}, &wire)
+	new(chat).render(message{text: source}, 80, displayOptions{graphics: true, cellW: 12, cellH: 27}, &wire)
 	for chunk := range strings.SplitSeq(wire.String(), "\x1b\\") {
 		if _, payload, ok := strings.Cut(chunk, ";"); ok {
 			data.WriteString(payload)

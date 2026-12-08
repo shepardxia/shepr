@@ -30,6 +30,7 @@ ctrl+c               clear the draft or quit an empty draft
 tab                  complete a name or command
 up / down            move through input or recall sent messages at its ends
 pgup / pgdn          scroll the chat
+f2                   toggle message source for copying
 shift+enter          new line (also alt+enter or ctrl+j)
 //help               send /help as text`
 
@@ -68,7 +69,7 @@ type model struct {
 	sent    []string // what the human sent, oldest first
 	recall  int      // index into sent while recalling, len(sent) otherwise
 	draft   string   // the unsent text recalling set aside
-	math    paneMath
+	display displayOptions
 	history history
 	images  []attachment
 	loading *pendingPaste
@@ -111,20 +112,20 @@ func (m *model) handle(msg tea.Msg) tea.Cmd {
 	switch msg := msg.(type) {
 	case uv.KittyGraphicsEvent:
 		if msg.Options.ID == mathQueryID {
-			m.math.graphics = string(msg.Payload) == "OK"
-			if m.math.graphics {
+			m.display.graphics = string(msg.Payload) == "OK"
+			if m.display.graphics {
 				return func() tea.Msg { return tea.ColorProfileMsg{Profile: colorprofile.TrueColor} }
 			}
 		}
 		return nil
 	case uv.CellSizeEvent:
 		if msg.Width > 0 && msg.Width <= 256 && msg.Height > 0 && msg.Height <= 256 {
-			m.math.cellW, m.math.cellH = msg.Width, msg.Height
+			m.display.cellW, m.display.cellH = msg.Width, msg.Height
 		}
 		return nil
 	case tea.ForegroundColorMsg:
 		if msg.Color != nil {
-			m.math.ink = color.NRGBAModel.Convert(msg.Color).(color.NRGBA)
+			m.display.ink = color.NRGBAModel.Convert(msg.Color).(color.NRGBA)
 		}
 		return nil
 	case postMsg:
@@ -159,6 +160,9 @@ func (m *model) handle(msg tea.Msg) tea.Cmd {
 			m.loading.sendWhenReady = false
 		}
 		switch msg.String() {
+		case "f2":
+			m.display.source = !m.display.source
+			return nil
 		case "pgup":
 			m.history.scroll = -m.history.height
 			return nil
@@ -292,6 +296,9 @@ func (m *model) View() tea.View {
 			names = append(names, "loading image…")
 		}
 		top = strings.Join(names, "  ") + "  " + top
+	}
+	if m.display.source {
+		top = "Source · F2 to return    " + top
 	}
 	top = ansi.Truncate(top, m.width, "…")
 	input := lipgloss.NewStyle().MaxWidth(m.width).Render(m.input.View())

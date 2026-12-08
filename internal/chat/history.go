@@ -13,7 +13,7 @@ type history struct {
 	reading       bool
 	scroll        int
 	width, height int
-	math          paneMath
+	display       displayOptions
 	next          int
 	page          string
 	cache         map[int]renderedMessage
@@ -27,8 +27,8 @@ func (m *model) reflow() tea.Cmd {
 	}
 	first := m.c.firstMessage
 	next := first + len(m.c.transcript)
-	sameSize := h.width == m.width && h.math == m.math
-	if sameSize && h.scroll == 0 && h.height == height && h.next == next {
+	sameLayout := h.width == m.width && h.display == m.display
+	if sameLayout && h.scroll == 0 && h.height == height && h.next == next {
 		return nil
 	}
 	visited := make(map[int]renderedMessage)
@@ -38,8 +38,8 @@ func (m *model) reflow() tea.Cmd {
 			return b.lines
 		}
 		b, ok := h.cache[id]
-		if !sameSize || !ok {
-			b = m.c.render(m.c.transcript[id-first], m.width, m.math, &graphics)
+		if !sameLayout || !ok {
+			b = m.c.render(m.c.transcript[id-first], m.width, m.display, &graphics)
 			b.lines = append([]string{""}, b.lines...)
 		}
 		visited[id] = b
@@ -52,7 +52,7 @@ func (m *model) reflow() tea.Cmd {
 	}
 	h.page = strings.Join(page, "\n")
 	for id, block := range h.cache {
-		if _, ok := visited[id]; sameSize && ok {
+		if _, ok := visited[id]; sameLayout && ok {
 			continue
 		}
 		for _, imageID := range block.imageIDs {
@@ -60,7 +60,7 @@ func (m *model) reflow() tea.Cmd {
 		}
 	}
 	h.width, h.height = m.width, height
-	h.math, h.next = m.math, next
+	h.display, h.next = m.display, next
 	h.cache, h.scroll = visited, 0
 	if graphics.Len() > 0 {
 		return tea.Raw(graphics.String())

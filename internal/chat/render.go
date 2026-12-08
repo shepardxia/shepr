@@ -3,6 +3,7 @@ package chat
 import (
 	"fmt"
 	"html"
+	"image/color"
 	"io"
 	"net/url"
 	"strings"
@@ -24,18 +25,24 @@ type renderedMessage struct {
 	imageIDs []int
 }
 
+type displayOptions struct {
+	source, graphics bool
+	cellW, cellH     int
+	ink              color.NRGBA
+}
+
 type formatter struct {
-	math     paneMath
+	display  displayOptions
 	source   []byte
 	graphics io.Writer
 	imageIDs []int
 }
 
-func (c *chat) render(msg message, width int, math paneMath, graphics io.Writer) renderedMessage {
+func (c *chat) render(msg message, width int, display displayOptions, graphics io.Writer) renderedMessage {
 	if msg.audience == noteAudience {
 		return renderedMessage{lines: strings.Split(faint.Render(lipgloss.Wrap(msg.text, width, "")), "\n")}
 	}
-	r := formatter{math: math, graphics: graphics}
+	r := formatter{display: display, graphics: graphics}
 	header := c.nameStyle(msg.author, msg.pane).Render(msg.author) + "  " + faint.Render(msg.at.Format("15:04"))
 	lines := strings.Split(lipgloss.Wrap(header, width, ""), "\n")
 	if msg.text != "" {
@@ -49,7 +56,11 @@ func (c *chat) render(msg message, width int, math paneMath, graphics io.Writer)
 }
 
 func (r *formatter) body(body string, width int) string {
-	r.source = []byte(strings.ReplaceAll(body, "\t", "    "))
+	body = strings.ReplaceAll(body, "\t", "    ")
+	if r.display.source {
+		return ansi.Wrap(body, width, "")
+	}
+	r.source = []byte(body)
 	if isJSON(r.source) {
 		return ansi.Hardwrap(string(prettyJSON(r.source)), width, true)
 	}
@@ -126,12 +137,12 @@ func (r *formatter) node(n ast.Node, width int) string {
 		}
 		return string(v.Segment.Value(src))
 	case *pass.PassthroughBlock:
-		return r.display(withoutDelimiters(v.Lines().Value(src), v.Delimiters), width)
+		return r.mathBlock(withoutDelimiters(v.Lines().Value(src), v.Delimiters), width)
 	case *ast.FencedCodeBlock:
 		body := v.Lines().Value(src)
 		switch strings.ToLower(string(v.Language(src))) {
 		case "math":
-			return r.display(body, width)
+			return r.mathBlock(body, width)
 		case "json":
 			body = prettyJSON(body)
 		}
@@ -164,7 +175,7 @@ func (r *formatter) indented(n ast.Node, width int, first, rest, sep string) str
 	return first + strings.ReplaceAll(body, "\n", "\n"+rest)
 }
 
-func (r *formatter) display(source []byte, width int) string {
+func (r *formatter) mathBlock(source []byte, width int) string {
 	tex := strings.TrimSpace(string(source))
 	if drawn := r.typeset(tex, width, false); drawn != "" {
 		return drawn
