@@ -63,16 +63,15 @@ type chat struct {
 	colors         map[string]int
 	transcript     []message
 	firstMessage   int // absolute index of transcript[0]
-	prompt         func(pane, text string) error
 }
 
-func newChat(tab, self string) *chat {
-	return &chat{tab: tab, self: self, agents: map[string]*agent{}, colors: map[string]int{}, prompt: herdr.Prompt}
+func newChat(tab, self, dir string) *chat {
+	return &chat{tab: tab, self: self, dir: dir, agents: map[string]*agent{}, colors: map[string]int{}}
 }
 
 func Run() error {
-	c := newChat(os.Getenv("HERDR_TAB_ID"), os.Getenv("HERDR_PANE_ID"))
-	if c.tab == "" || c.self == "" {
+	tab, self := os.Getenv("HERDR_TAB_ID"), os.Getenv("HERDR_PANE_ID")
+	if tab == "" || self == "" {
 		return errors.New("shepr chat runs as a herdr plugin pane")
 	}
 	dir, err := newRoomDir()
@@ -80,14 +79,14 @@ func Run() error {
 		return err
 	}
 	defer os.RemoveAll(dir)
-	c.dir = dir
+	c := newChat(tab, self, dir)
 	p := tea.NewProgram(newModel(c))
 	done := make(chan struct{})
-	closePosts, err := listenPosts(dir, p.Send, done)
+	listener, err := listenPosts(dir, p.Send, done)
 	if err != nil {
 		return err
 	}
-	defer closePosts()
+	defer listener.Close()
 	defer close(done)
 	_, err = p.Run()
 	return err

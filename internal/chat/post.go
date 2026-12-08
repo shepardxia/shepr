@@ -83,10 +83,6 @@ func Post(args []string) error {
 	if err != nil {
 		return err
 	}
-	return p.send(root)
-}
-
-func (p post) send(root string) error {
 	// A room publishes this pane's address on join. Renaming the agent does
 	// not change its pane, and rooms that never welcomed it are not contacted.
 	paths, err := filepath.Glob(filepath.Join(root, "chat-*", p.Pane+".sock"))
@@ -136,7 +132,7 @@ func newRoomDir() (string, error) {
 	return os.MkdirTemp(root, "chat-")
 }
 
-func listenPosts(dir string, send func(tea.Msg), done <-chan struct{}) (func(), error) {
+func listenPosts(dir string, send func(tea.Msg), done <-chan struct{}) (net.Listener, error) {
 	listener, err := net.Listen("unix", filepath.Join(dir, "chat.sock"))
 	if err != nil {
 		return nil, err
@@ -150,7 +146,7 @@ func listenPosts(dir string, send func(tea.Msg), done <-chan struct{}) (func(), 
 			go readPost(conn, send, done)
 		}
 	}()
-	return func() { listener.Close() }, nil
+	return listener, nil
 }
 
 func readPost(conn net.Conn, send func(tea.Msg), done <-chan struct{}) {

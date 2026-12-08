@@ -88,9 +88,9 @@ func (c *chat) dispatch() []tea.Cmd {
 		}
 		d := &attempt{pane: pane, batch: a.pending}
 		a.sending, a.pending = d, nil
-		text, prompt := strings.Join(d.batch, "\n\n"), c.prompt
+		text := strings.Join(d.batch, "\n\n")
 		cmds = append(cmds, func() tea.Msg {
-			return deliveredMsg{d, prompt(pane, text)}
+			return deliveredMsg{d, herdr.Prompt(pane, text)}
 		})
 	}
 	return cmds
