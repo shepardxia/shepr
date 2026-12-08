@@ -13,10 +13,8 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"runtime"
 	"strings"
-	"syscall"
 	"time"
 
 	_ "golang.org/x/image/webp"
@@ -29,30 +27,6 @@ var errImageTooLarge = fmt.Errorf("image exceeds %d MiB", maxImageBytes>>20)
 
 type attachment struct {
 	name, path string
-}
-
-func fileImage(dir, path string) (attachment, error) {
-	// O_NONBLOCK lets us reject a FIFO without waiting for a writer.
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
-	if err != nil {
-		return attachment{}, err
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil {
-		return attachment{}, err
-	}
-	if !info.Mode().IsRegular() {
-		return attachment{}, fmt.Errorf("%s is not a regular file", path)
-	}
-	if info.Size() > maxImageBytes {
-		return attachment{}, errImageTooLarge
-	}
-	data, err := readImageBytes(f)
-	if err != nil {
-		return attachment{}, err
-	}
-	return storeImage(dir, filepath.Base(path), data)
 }
 
 func readImageBytes(r io.Reader) ([]byte, error) {
@@ -79,12 +53,7 @@ func storeImage(dir, name string, data []byte) (attachment, error) {
 	if cfg.Height <= 0 || cfg.Width <= 0 || cfg.Width > maxImagePixels/cfg.Height {
 		return attachment{}, errors.New("image exceeds 32 megapixels or has invalid dimensions")
 	}
-	name = strings.Join(strings.Fields(plainText(name)), " ")
-	stem := strings.TrimSuffix(name, filepath.Ext(name))
-	if stem == "" || len(stem) > 200 {
-		stem = "image"
-	}
-	f, err := os.CreateTemp(dir, stem+"-*."+format)
+	f, err := os.CreateTemp(dir, "clipboard-*."+format)
 	if err != nil {
 		return attachment{}, err
 	}

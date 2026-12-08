@@ -2,6 +2,8 @@ package chat
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -44,6 +46,29 @@ func (c *chat) wanted(a *agent) bool {
 	return a.membership != excluded && (a.info.TabID == c.tab || a.membership == included)
 }
 
+// The link lives in this room's directory, so closing the room removes all
+// its posting addresses together. Kicks and departures withdraw one address.
+func (c *chat) join(a *agent) bool {
+	pane := a.info.PaneID
+	if err := os.Symlink("chat.sock", filepath.Join(c.dir, pane+".sock")); err != nil {
+		c.note("could not publish room address for " + a.info.Handle() + ": " + err.Error())
+		return false
+	}
+	a.member = true
+	a.replacePending(welcomeFor(pane, c.self, c.recap()))
+	c.note(a.info.Handle() + " joined")
+	return true
+}
+
+func (c *chat) leave(a *agent, notice string) {
+	err := os.Remove(filepath.Join(c.dir, a.info.PaneID+".sock"))
+	if err != nil && !os.IsNotExist(err) {
+		c.note("could not remove room address for " + a.info.Handle() + ": " + err.Error())
+	}
+	a.member = false
+	a.replacePending(notice)
+}
+
 // syncRoster reconciles membership and releases refused deliveries for retry.
 func (c *chat) syncRoster(all []herdr.Agent) {
 	seen := map[string]bool{}
@@ -64,27 +89,23 @@ func (c *chat) syncRoster(all []herdr.Agent) {
 			switch {
 			case !c.wanted(a):
 				c.note(previous.Handle() + " left")
-				a.member = false
-				a.replacePending("")
+				c.leave(a, "")
 			case previous.Name != "" && info.Name == "":
 				// Herdr clears the name when an agent loses its context.
-				a.member = false
-				a.replacePending("")
+				c.leave(a, "")
 			case previous.Handle() != info.Handle():
 				c.note(previous.Handle() + " is now " + info.Handle())
 			}
 		}
 		ready := info.Status == "idle" || info.Status == "done" || info.Status == "working"
-		if !a.member && c.wanted(a) && ready {
-			a.member = true
+		if !a.member && c.wanted(a) && ready && c.join(a) {
 			joined = append(joined, info.PaneID)
-			a.replacePending(welcomeFor(info.PaneID, c.self, c.recap()))
-			c.note(info.Handle() + " joined")
 		}
 	}
 	for pane, a := range c.agents {
 		if !seen[pane] {
 			if a.member {
+				c.leave(a, "")
 				c.note(a.info.Handle() + " left")
 			}
 			delete(c.agents, pane)
@@ -120,8 +141,8 @@ func (c *chat) add(arg string) tea.Cmd {
 func (c *chat) kick(name string) {
 	for _, a := range c.agents {
 		if a.member && a.info.Handle() == name {
-			a.member, a.membership = false, excluded
-			a.replacePending(fmt.Sprintf(leaveText, human, c.self))
+			a.membership = excluded
+			c.leave(a, fmt.Sprintf(leaveText, human, c.self))
 			c.note(name + " left the room")
 			return
 		}

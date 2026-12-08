@@ -31,7 +31,7 @@ tab                  complete a name or command
 up / down            move through input or recall sent messages at its ends
 wheel / pgup / pgdn  scroll the chat
 shift+enter          new line (also alt+enter or ctrl+j)
-//text               send text that starts with /`
+//help               send /help as text`
 
 func (c *chat) memberNames() []string {
 	var out []string
@@ -161,9 +161,6 @@ func (m *model) handle(msg tea.Msg) tea.Cmd {
 		if m.loading != nil {
 			m.loading.sendWhenReady = false
 		}
-		if path := pastedImagePath(msg.Content); path != "" && !isCommand(m.input.Value()) {
-			return m.loadImage(path)
-		}
 		return m.pasteText(msg.Content)
 	case tea.KeyPressMsg:
 		if m.loading != nil {
@@ -177,7 +174,7 @@ func (m *model) handle(msg tea.Msg) tea.Cmd {
 			m.history.scroll = m.history.height
 			return nil
 		case "ctrl+v":
-			return m.loadImage("")
+			return m.pasteClipboard()
 		case "ctrl+c", "ctrl+d":
 			if m.input.Value() == "" && len(m.images) == 0 && m.loading == nil {
 				return tea.Quit
@@ -225,11 +222,6 @@ func (m *model) handle(msg tea.Msg) tea.Cmd {
 	return cmd
 }
 
-func isCommand(text string) bool {
-	text = strings.TrimSpace(text)
-	return strings.HasPrefix(text, "/") && !strings.HasPrefix(text, "//")
-}
-
 // submit sends the input box as a message, or runs it as a command.
 func (m *model) submit() tea.Cmd {
 	text := plainText(m.input.Value())
@@ -239,19 +231,6 @@ func (m *model) submit() tea.Cmd {
 		return nil
 	}
 	if trimmed == "" && len(m.images) == 0 {
-		return nil
-	}
-	if !isCommand(trimmed) {
-		if strings.HasPrefix(trimmed, "//") {
-			text = strings.TrimPrefix(trimmed, "/")
-		}
-		if trimmed == "" {
-			text = ""
-		}
-		m.c.publish(message{author: human, text: text, images: m.images})
-		m.remember(text)
-		m.images = nil
-		m.input.Reset()
 		return nil
 	}
 	name, arg, _ := strings.Cut(trimmed, " ")
@@ -273,10 +252,17 @@ func (m *model) submit() tea.Cmd {
 	case "/help":
 		m.c.note(roomHelp)
 	default:
-		m.c.note("no command " + name + "; /help lists them")
-		return nil
+		body := text
+		if name == "//add" || name == "//kick" || name == "//help" {
+			body = strings.TrimPrefix(trimmed, "/")
+		}
+		if trimmed == "" {
+			body = ""
+		}
+		m.c.publish(message{author: human, text: body, images: m.images})
+		m.images = nil
 	}
-	m.remember(trimmed)
+	m.remember(text)
 	m.input.Reset()
 	return cmd
 }
@@ -356,7 +342,7 @@ func (m *model) completion() (suffix, hint string) {
 		word, options = mention[1], m.c.memberNames()
 	case m.input.Line() != 0:
 		return "", ""
-	case head == "" && isCommand(word):
+	case head == "" && strings.HasPrefix(word, "/"):
 		options = []string{addUsage, kickUsage, "/help"}
 	case head == "/add":
 		options = m.c.addable()
@@ -380,7 +366,7 @@ func (m *model) completion() (suffix, hint string) {
 		}
 	}
 	if len(matches) == 0 {
-		return "", faint.Render("no match")
+		return "", ""
 	}
 	return suffix, strings.Join(matches, "  ")
 }

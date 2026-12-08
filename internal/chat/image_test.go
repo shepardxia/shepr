@@ -1,14 +1,9 @@
 package chat
 
 import (
-	"bytes"
 	"encoding/json"
-	"image"
-	"image/color"
-	"image/png"
 	"io"
 	"net"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -16,21 +11,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 )
-
-func testPNG(t *testing.T) (string, []byte) {
-	t.Helper()
-	im := image.NewRGBA(image.Rect(0, 0, 6, 4))
-	im.Set(0, 0, color.RGBA{155, 22, 10, 255})
-	var encoded bytes.Buffer
-	if err := png.Encode(&encoded, im); err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(t.TempDir(), "my chart.png")
-	if err := os.WriteFile(path, encoded.Bytes(), 0600); err != nil {
-		t.Fatal(err)
-	}
-	return path, encoded.Bytes()
-}
 
 func TestAttachmentPrompt(t *testing.T) {
 	msg := message{author: "rook", images: []attachment{{path: "/room/first chart.png"}, {path: "/room/second.png"}}}
@@ -44,43 +24,18 @@ func TestAttachmentPrompt(t *testing.T) {
 	}
 }
 
-func TestComposeImages(t *testing.T) {
-	path, data := testPNG(t)
-	c := newRoom()
-	c.dir = t.TempDir()
-	m := newModel(c)
-	m.handle(tea.WindowSizeMsg{Width: 54, Height: 6})
-	cmd := m.handle(tea.PasteMsg{Content: path})
-	if cmd == nil || m.loading == nil {
-		t.Fatal("attachment did not start")
-	}
-	m.handle(cmd())
-	if len(m.images) != 1 || !strings.Contains(ansi.Strip(m.View().Content), "my chart.png") {
-		t.Fatal("missing staged image")
-	}
-	stored := m.images[0].path
-	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
-	}
-	m.input.SetValue("@rook,@pauley review")
-	m.submit()
-	msg := c.transcript[len(c.transcript)-1]
-	if m.input.Value() != "" || len(m.images) != 0 || len(msg.images) != 1 {
-		t.Fatal("failed to send attachment")
-	}
-	for _, a := range c.agents {
-		if len(a.pending) != 1 || !strings.Contains(a.pending[0], stored) || !strings.Contains(a.pending[0], msg.text) {
-			t.Fatalf("prompt missing original: %v", a.pending)
+func TestPastePathsAsText(t *testing.T) {
+	m := newModel(newRoom())
+	for _, path := range []string{"/tmp/report.pdf", "/missing/plot 1.png", "file:///tmp/plot.png", "//server/plots/chart.png", "/unknown"} {
+		m.handle(tea.PasteMsg{Content: path})
+		if m.input.Value() != path || m.loading != nil || len(m.images) != 0 {
+			t.Fatalf("paste changed %q", path)
 		}
-	}
-	if original, err := os.ReadFile(stored); err != nil || !bytes.Equal(original, data) {
-		t.Fatal("original was not retained")
-	}
-	cmd = m.handle(tea.PasteMsg{Content: "'" + stored + "'"})
-	m.submit()
-	m.handle(cmd())
-	if recap := c.recap(); len(recap) != 1 || len(recap[0].images) != 1 || recap[0].String() != human+": "+recap[0].images[0].path {
-		t.Fatal("image-only broadcast missing from recap")
+		m.handle(tea.KeyPressMsg{Code: tea.KeyEnter})
+		msg := m.c.transcript[len(m.c.transcript)-1]
+		if msg.text != path || len(msg.images) != 0 || msg.audience != roomAudience {
+			t.Fatalf("unexpected post for %q: %+v", path, msg)
+		}
 	}
 }
 
@@ -133,20 +88,21 @@ func TestImagePostSocket(t *testing.T) {
 }
 
 func TestCanceledPasteCannotSendNextDraft(t *testing.T) {
-	path, _ := testPNG(t)
-	c := newRoom()
-	c.dir = t.TempDir()
-	m := newModel(c)
-	first := m.handle(tea.PasteMsg{Content: path})
+	m := newModel(newRoom())
+	m.pasteClipboard()
+	first := m.loading
 	m.submit()
 	m.handle(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
-	next := m.handle(tea.PasteMsg{Content: path})
-	m.handle(first())
-	if m.loading == nil || len(m.images) != 0 || len(c.transcript) != 0 {
+	m.pasteClipboard()
+	next := m.loading
+	img := attachment{name: "clipboard.png", path: "/room/clipboard-1.png"}
+	m.handle(pasteResult{request: first, image: img})
+	if m.loading != next || len(m.images) != 0 || len(m.c.transcript) != 0 {
 		t.Fatal("a canceled paste changed the next draft")
 	}
-	m.handle(next())
-	if m.loading != nil || len(m.images) != 1 || len(c.transcript) != 0 {
-		t.Fatal("the next paste inherited the canceled send")
+	m.submit()
+	m.handle(pasteResult{request: next, image: img})
+	if m.loading != nil || len(m.images) != 0 || len(m.c.transcript) != 1 || m.c.transcript[0].String() != human+": "+img.path {
+		t.Fatal("the pending clipboard screenshot did not send")
 	}
 }

@@ -15,7 +15,6 @@ import (
 	"github.com/shepardxia/shepr/internal/herdr"
 )
 
-// A request without content queries membership and supported post formats.
 type post struct {
 	Pane   string   `json:"pane"`
 	Name   string   `json:"name,omitempty"`
@@ -84,54 +83,46 @@ func Post(args []string) error {
 	if err != nil {
 		return err
 	}
-	paths, err := filepath.Glob(filepath.Join(root, "chat-*", "chat.sock"))
+	return p.send(root)
+}
+
+func (p post) send(root string) error {
+	// A room publishes this pane's address on join. Renaming the agent does
+	// not change its pane, and rooms that never welcomed it are not contacted.
+	paths, err := filepath.Glob(filepath.Join(root, "chat-*", p.Pane+".sock"))
 	if err != nil {
 		return err
 	}
-	room := ""
+	var conn net.Conn
 	for _, path := range paths {
-		reply, err := exchangePost(path, post{Pane: p.Pane})
+		candidate, err := net.DialTimeout("unix", path, postTimeout)
 		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED) {
-			continue // a chat exited without cleaning up its socket
+			continue // the room went away
 		}
 		if err != nil {
 			return err
 		}
-		if reply.Member {
-			if room != "" {
-				return errors.New("your agent is in multiple chats; /kick it from one before posting")
-			}
-			if len(p.Images) > 0 && !reply.SupportsImages {
-				return errors.New("reopen this chat to enable image posts")
-			}
-			room = path
+		defer candidate.Close()
+		if conn != nil {
+			return errors.New("your agent is in multiple chats; /kick it from one before posting")
 		}
+		conn = candidate
 	}
-	if room == "" {
+	if conn == nil {
 		return errors.New("your agent is not in an open chat")
 	}
-	_, err = exchangePost(room, p)
-	return err
-}
-
-func exchangePost(addr string, p post) (postReply, error) {
-	var reply postReply
-	conn, err := net.DialTimeout("unix", addr, postTimeout)
-	if err != nil {
-		return reply, err
-	}
-	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(postTimeout))
 	if err := json.NewEncoder(conn).Encode(p); err != nil {
-		return reply, err
+		return err
 	}
+	var reply postReply
 	if err := json.NewDecoder(conn).Decode(&reply); err != nil {
-		return reply, err
+		return err
 	}
 	if reply.Error != "" {
-		return reply, errors.New(reply.Error)
+		return errors.New(reply.Error)
 	}
-	return reply, nil
+	return nil
 }
 
 func newRoomDir() (string, error) {

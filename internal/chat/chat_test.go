@@ -139,6 +139,7 @@ func TestDeliveryOrderAndRetry(t *testing.T) {
 
 func TestKickDuringDelivery(t *testing.T) {
 	c := newRoom()
+	c.dir = t.TempDir()
 	c.prompt = func(_, _ string) error { return &herdr.Error{Code: "agent_blocked"} }
 	a := c.agents["w1:p2"]
 	a.pending = []string{"old message"}

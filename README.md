@@ -37,8 +37,9 @@ text size. Expressions that cannot fit legibly, and panes without graphics,
 show the authored TeX.
 Agents receive the original text.
 
-In Shepr, Ctrl+V reads a screenshot from the clipboard. For text and image
-paths, use your terminal’s paste shortcut (⌘V on macOS). Press Enter to send.
+In Shepr, Ctrl+V reads a screenshot from the clipboard. Your terminal’s paste
+shortcut (⌘V on macOS) inserts text, including file paths, exactly as pasted.
+Press Enter to send.
 PNG, JPEG, GIF, and WebP are supported up to 24 MiB and 32 megapixels per image.
 Linux image paste uses `wl-paste` on Wayland or `xclip` on X11.
 Agents can share a file by posting its absolute path. The existing
