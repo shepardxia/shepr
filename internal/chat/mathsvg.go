@@ -42,7 +42,10 @@ func layoutEquation(tex string, em float64, inline bool, ink color.NRGBA) (*svg.
 	// usvg resolves ex as half its configured font size. Labeled equations
 	// have width="100%" and declare the intrinsic viewport in min-width.
 	opts := []svg.Option{svg.WithLoadSystemFonts(false), svg.WithFontSize(float32(2 * ex)),
-		svg.WithStyleSheet(fmt.Sprintf("svg { color: #%02x%02x%02x }", ink.R, ink.G, ink.B)),
+		// MathJax draws glyphs in 1000 units per em. A 24-unit outline
+		// adds about half a pixel of weight at the room's 20 px text size.
+		svg.WithStyleSheet(fmt.Sprintf(`svg { color: #%02x%02x%02x }
+			[data-c] { stroke-width: 24; stroke-linejoin: round }`, ink.R, ink.G, ink.B)),
 		svg.WithImageHrefResolver(svg.ImageHrefResolver{
 			ResolveData:   func(string, []byte) (svg.ImageKind, bool) { return nil, false },
 			ResolveString: func(string) (svg.ImageKind, bool) { return nil, false },
