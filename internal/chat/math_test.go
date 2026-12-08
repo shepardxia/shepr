@@ -2,6 +2,7 @@ package chat
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"image"
 	"image/color"
@@ -12,8 +13,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/caelyreth/untie/display"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/ansi/kitty"
+	"github.com/shepardxia/shepr/third_party/untie"
 	xdraw "golang.org/x/image/draw"
 )
 
@@ -39,12 +42,23 @@ func TestRoomMath(t *testing.T) {
 }
 
 func TestAlignedGrammar(t *testing.T) {
-	const rules = `$$\begin{aligned}
+	const tree = `$$\begin{aligned}
 S &\to A_c[c,\,N(c)]\\
 A_e[x,Y] &\to e\,C_e[x,Y]\\
 C_e[x,\varnothing] &\to \varepsilon\\
 C_e[x,Y] &\to \texttt{(}\,r\,A_{e'}[y,\,N(y)\setminus\{x\}]\,\texttt{)}\,C_e[x,\,Y\setminus\{y\}]
 \end{aligned}$$`
+	const query = `$$\begin{aligned}
+S &\to c\,A_c && c\in E,\\
+A_\alpha &\to \texttt{(}\,\rho\,\alpha'\,A_{\alpha'}\,\texttt{)}\,A_\alpha && \rho\in W,\ \alpha'\in E\cup X,\\
+A_\alpha &\to \varepsilon && \alpha\in E\cup X.
+\end{aligned}$$`
+	t.Run("single pair", func(t *testing.T) { checkGrammar(t, tree, 4, "aligned-grammar.png") })
+	t.Run("conditions", func(t *testing.T) { checkGrammar(t, query, 3, "query-grammar.png") })
+}
+
+func checkGrammar(t *testing.T, rules string, lines int, golden string) {
+	t.Helper()
 	c := newRoom()
 	c.math = paneMath{graphics: true, cellW: 12, cellH: 27}
 	if err := c.receive(message{author: "fen", text: "Rules:\n\n" + rules + "\n\nEnd."}); err != nil {
@@ -59,8 +73,8 @@ C_e[x,Y] &\to \texttt{(}\,r\,A_{e'}[y,\,N(y)\setminus\{x\}]\,\texttt{)}\,C_e[x,\
 			t.Fatalf("unexpected formula layout at %d: %q", width, visible)
 		}
 		rows := strings.Split(grid, "\n")
-		if len(rows) < 4 || len(rows) > 5 {
-			t.Fatalf("four aligned rules occupy %d terminal rows at width %d", len(rows), width)
+		if len(rows) < lines || len(rows) > lines+1 {
+			t.Fatalf("%d rules occupy %d terminal rows at width %d", lines, len(rows), width)
 		}
 		for _, row := range rows {
 			if !strings.ContainsRune(row, kitty.Placeholder) {
@@ -80,7 +94,7 @@ C_e[x,Y] &\to \texttt{(}\,r\,A_{e'}[y,\,N(y)\setminus\{x\}]\,\texttt{)}\,C_e[x,\
 		a := image.NewRGBA(size)
 		draw.Draw(a, a.Rect, image.NewUniform(color.RGBA{21, 26, 32, 255}), image.Point{}, draw.Src)
 		xdraw.CatmullRom.Scale(a, a.Rect, img, img.Bounds(), draw.Over, nil)
-		f, err := os.Open("testdata/aligned-grammar.png")
+		f, err := os.Open(filepath.Join("testdata", golden))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -93,6 +107,47 @@ C_e[x,Y] &\to \texttt{(}\,r\,A_{e'}[y,\,N(y)\setminus\{x\}]\,\texttt{)}\,C_e[x,\
 		draw.Draw(b, b.Rect, want, image.Point{}, draw.Src)
 		if a.Rect != b.Rect || !bytes.Equal(a.Pix, b.Pix) {
 			t.Fatal("the typeset rules differ from the reviewed rendering")
+		}
+	}
+}
+
+func TestSuccessiveAlignmentPairs(t *testing.T) {
+	engine, err := mathEngine()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const em = 20
+	for _, tc := range []struct {
+		env, args string
+		pairGap   float32
+	}{
+		{"aligned", "", em},
+		{"align*", "", em},
+		{"alignedat", "{3}", 0},
+	} {
+		tex := `\begin{` + tc.env + `}` + tc.args + `1&1&1&1&1&1\end{` + tc.env + `}`
+		res, err := engine.Render(context.Background(), tex, untie.RenderRequest{Mode: untie.Display, Style: untie.Style{Size: em}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var right float32
+		cells := 0
+		for _, hit := range res.Box.Hits {
+			if hit.Kind != display.HitAtom {
+				continue
+			}
+			want := float32(0)
+			if cells > 0 && cells%2 == 0 {
+				want = tc.pairGap
+			}
+			if gap := hit.Area.X - right; gap < want-0.01 || gap > want+0.01 {
+				t.Errorf("%s column %d gap = %.2f, want %.2f", tc.env, cells+1, gap, want)
+			}
+			right = hit.Area.X + hit.Area.Width
+			cells++
+		}
+		if cells != 6 {
+			t.Errorf("%s placed %d of 6 cells", tc.env, cells)
 		}
 	}
 }

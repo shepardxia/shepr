@@ -17,13 +17,13 @@ import (
 	"sync/atomic"
 
 	"charm.land/lipgloss/v2"
-	"github.com/caelyreth/untie"
 	"github.com/caelyreth/untie/display"
 	"github.com/caelyreth/untie/encode/raster"
 	"github.com/caelyreth/untie/encode/svg"
 	"github.com/caelyreth/untie/source"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/ansi/kitty"
+	"github.com/shepardxia/shepr/third_party/untie"
 )
 
 // An actual reply lets text-only terminals and panes with graphics disabled
