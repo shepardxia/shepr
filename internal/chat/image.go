@@ -10,6 +10,7 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -64,6 +65,13 @@ func readImageBytes(r io.Reader) ([]byte, error) {
 
 // Store an immutable copy for delivery, retries and recaps until the room closes.
 func storeImage(dir, name string, data []byte) (attachment, error) {
+	// Importing the equation renderer also registers SVG with image.DecodeConfig.
+	// The chat attachment formats are raster images.
+	switch http.DetectContentType(data) {
+	case "image/png", "image/jpeg", "image/gif", "image/webp":
+	default:
+		return attachment{}, errors.New("expected a PNG, JPEG, GIF or WebP image")
+	}
 	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
 		return attachment{}, fmt.Errorf("expected a PNG, JPEG, GIF or WebP image: %w", err)

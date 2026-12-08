@@ -1,0 +1,17 @@
+[
+  {"name": "pairs", "tex": "\\begin{aligned} K &={} \\textcolor{red}{x} && \\textcolor{green}{x} \\\\ X_y &= \\textcolor{blue}{x} && \\textcolor{magenta}{x} \\end{aligned}", "offsets": [[0.0, 0.0], [31.5, 0.0], [0.0, 30.0], [31.5, 30.0]]},
+  {"name": "alignedat", "tex": "\\begin{alignedat}{2}\\textcolor{red}{x}&=1 &\\textcolor{green}{x}&=2\\\\ \\textcolor{blue}{x}&=3 &\\textcolor{magenta}{x}&=4\\end{alignedat}", "offsets": [[0.0, 0.0], [47.5, 0.0], [0.0, 30.0], [47.5, 30.0]]},
+  {"name": "nested", "tex": "\\begin{aligned}\\textcolor{red}{x}&= \\begin{cases}\\textcolor{green}{x} & a > 0 \\\\ \\textcolor{blue}{x} & a \\le 0 \\end{cases} && \\textcolor{magenta}{x}\\end{aligned}", "offsets": [[0.0, 0.0], [54.0, -14.0], [54.0, 15.0], [154.5, 0.0]]},
+  {"name": "matrix", "tex": "\\left(\\begin{matrix} \\textcolor{red}{x} & \\textcolor{green}{x}\\\\ \\textcolor{blue}{x} & \\textcolor{magenta}{x}\\end{matrix}\\right)", "offsets": [[0.0, 0.0], [31.5, 0.0], [0.0, 24.0], [31.5, 24.0]]},
+  {"name": "scripts", "tex": "\\textcolor{red}{x}_{\\textcolor{blue}{x}}^{\\textcolor{green}{x}}+\\textcolor{magenta}{x}", "offsets": [[0.0, 0.0], [10.5, -6.5], [10.5, 6.5], [46.0, 0.0]]},
+  {"name": "fraction", "tex": "\\frac{\\textcolor{red}{x}+\\textcolor{green}{x}}{\\textcolor{blue}{x}+\\textcolor{magenta}{x}}", "offsets": [[0.0, 0.0], [36.0, 0.0], [0.0, 27.0], [36.0, 27.0]]},
+  {"name": "radical", "tex": "\\sqrt[\\textcolor{red}{x}]{\\frac{\\textcolor{green}{x}}{\\textcolor{blue}{x}}}+\\textcolor{magenta}{x}", "offsets": [[0.0, 0.0], [21.0, -8.0], [21.0, 19.0], [59.0, 6.0]]},
+  {"name": "limits", "tex": "\\sum_{\\textcolor{blue}{x}}^{\\textcolor{green}{x}} \\textcolor{red}{x}+\\textcolor{magenta}{x}", "offsets": [[0.0, 0.0], [-23.0, -23.5], [-23.0, 24.5], [36.0, 0.0]]},
+  {"name": "rowspace", "tex": "\\begin{aligned}\\textcolor{red}{x}&=\\textcolor{green}{x}\\\\[1em] \\textcolor{blue}{x}&=\\textcolor{magenta}{x}\\end{aligned}", "offsets": [[0.0, 0.0], [38.0, 0.0], [0.0, 50.0], [38.0, 50.0]]},
+  {"name": "topaligned", "tex": "\\textcolor{red}{x}=\\begin{aligned}[t] \\textcolor{green}{x}&=1\\\\\\textcolor{blue}{x} &=2\\end{aligned}+\\textcolor{magenta}{x}", "offsets": [[0.0, 0.0], [38.0, 0.0], [38.0, 30.0], [110.0, 0.0]]},
+  {"name": "bottomaligned", "tex": "\\textcolor{red}{x}=\\begin{aligned}[b] \\textcolor{green}{x}&=1\\\\\\textcolor{blue}{x} &=2\\end{aligned}+\\textcolor{magenta}{x}", "offsets": [[0.0, 0.0], [38.0, -30.0], [38.0, 0.0], [110.0, 0.0]]},
+  {"name": "tag", "tex": "\\begin{align} \\textcolor{red}{x} &= \\textcolor{green}{x}\\tag{1}\\\\ \\textcolor{blue}{x} &= \\textcolor{magenta}{x}\\tag{2}\\end{align}", "offsets": [[0.0, 0.0], [38.0, 0.0], [0.0, 30.0], [38.0, 30.0]]},
+  {"name": "group", "tex": "\\underbrace{\\textcolor{red}{x}+\\textcolor{green}{x}}_{\\textcolor{blue}{x}}+\\textcolor{magenta}{x}", "offsets": [[0.0, 0.0], [36.0, 0.0], [18.0, 29.5], [66.0, 0.0]]},
+  {"name": "tag-column", "tex": "\\begin{align} \\textcolor{red}{x} &= a \\tag{$\\textcolor{green}{x}$} \\\\ \\textcolor{blue}{x} &= b \\tag{$\\textcolor{magenta}{x}$} \\end{align}", "offsets": [[0.0, 0.0], [83.0, 0.0], [0.0, 30.0], [83.0, 30.0]]},
+  {"name": "three-pairs", "tex": "\\begin{alignedat}{3}\\textcolor{red}{x}&=1 &\\textcolor{green}{x}&=2 &\\textcolor{blue}{x}&=\\textcolor{magenta}{x}\\end{alignedat}", "offsets": [[0.0, 0.0], [48.0, 0.0], [96.0, 0.0], [134.0, 0.0]]}
+]

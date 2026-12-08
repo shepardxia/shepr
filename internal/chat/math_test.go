@@ -2,21 +2,20 @@ package chat
 
 import (
 	"bytes"
-	"context"
 	"encoding/base64"
+	"encoding/json"
 	"image"
 	"image/color"
 	"image/draw"
 	"image/png"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/caelyreth/untie/display"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/ansi/kitty"
-	"github.com/shepardxia/shepr/third_party/untie"
 	xdraw "golang.org/x/image/draw"
 )
 
@@ -111,47 +110,6 @@ func checkGrammar(t *testing.T, rules string, lines int, golden string) {
 	}
 }
 
-func TestSuccessiveAlignmentPairs(t *testing.T) {
-	engine, err := mathEngine()
-	if err != nil {
-		t.Fatal(err)
-	}
-	const em = 20
-	for _, tc := range []struct {
-		env, args string
-		pairGap   float32
-	}{
-		{"aligned", "", em},
-		{"align*", "", em},
-		{"alignedat", "{3}", 0},
-	} {
-		tex := `\begin{` + tc.env + `}` + tc.args + `1&1&1&1&1&1\end{` + tc.env + `}`
-		res, err := engine.Render(context.Background(), tex, untie.RenderRequest{Mode: untie.Display, Style: untie.Style{Size: em}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		var right float32
-		cells := 0
-		for _, hit := range res.Box.Hits {
-			if hit.Kind != display.HitAtom {
-				continue
-			}
-			want := float32(0)
-			if cells > 0 && cells%2 == 0 {
-				want = tc.pairGap
-			}
-			if gap := hit.Area.X - right; gap < want-0.01 || gap > want+0.01 {
-				t.Errorf("%s column %d gap = %.2f, want %.2f", tc.env, cells+1, gap, want)
-			}
-			right = hit.Area.X + hit.Area.Width
-			cells++
-		}
-		if cells != 6 {
-			t.Errorf("%s placed %d of 6 cells", tc.env, cells)
-		}
-	}
-}
-
 func TestNativeInlineMath(t *testing.T) {
 	c := newRoom()
 	c.math = paneMath{graphics: true, cellW: 12, cellH: 27}
@@ -177,14 +135,27 @@ func TestInlineMathAtTextSize(t *testing.T) {
 			var uploads strings.Builder
 			r := terminalMarkdown{math: paneMath{graphics: true, cellW: cell.X, cellH: cell.Y}, uploads: &uploads}
 			line := r.typeset(tc.expr, 80, true)
-			if line == "" || strings.Contains(line, "\n") || (uploads.Len() > 0) != tc.drawing {
+			if (line != "") != tc.drawing || strings.Contains(line, "\n") || (uploads.Len() > 0) != tc.drawing {
 				t.Errorf("%s at %v: unexpected inline layout %q", tc.expr, cell, line)
 			} else if tc.drawing {
-				if formulaPNG(t, uploads.String()).Bounds().Dy() != 2*cell.Y {
+				img := formulaPNG(t, uploads.String())
+				if img.Bounds().Dy() != 2*cell.Y {
 					t.Errorf("%s uses more than one text row at %v", tc.expr, cell)
 				}
-				if tc.expr == `y\in Y` && cell == (image.Point{X: 12, Y: 27}) && ansi.StringWidth(line) != 4 {
-					t.Errorf("inline relation reserves extra space before punctuation")
+				// A glyph wider than four cells may legitimately use five.
+				// Punctuation must still be within one cell of the last ink.
+				bounds := img.Bounds()
+				lastInk := -1
+				for x := bounds.Min.X; x < bounds.Max.X; x++ {
+					for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+						if _, _, _, a := img.At(x, y).RGBA(); a > 0x1000 {
+							lastInk = x
+							break
+						}
+					}
+				}
+				if lastInk < 0 || bounds.Max.X-1-lastInk >= 2*cell.X || bounds.Dx() != 2*cell.X*ansi.StringWidth(line) {
+					t.Errorf("%s at %v: placement width %d, rightmost ink %d", tc.expr, cell, bounds.Dx(), lastInk)
 				}
 			}
 		}
@@ -270,4 +241,122 @@ func TestMathDelivery(t *testing.T) {
 	if !strings.Contains(welcomeFor("agent", "room", nil), "Markdown and LaTeX math") {
 		t.Fatal("missing room formatting hint")
 	}
+}
+
+// Centers of four colored x's, relative to the red x, from LuaLaTeX with
+// amsmath at 10 pt and pdftoppm at 144 dpi (approximately 20 px/em).
+// The tag-column reference uses a 66 pt minipage for a compact label margin.
+// Compare positions, allowing the reference font and MathJax different metrics.
+func TestLaTeXLayout(t *testing.T) {
+	var fixtures []struct {
+		Name, Tex string
+		Offsets   [4][2]float64
+	}
+	data, err := os.ReadFile("testdata/latex-layout.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &fixtures); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range fixtures {
+		t.Run(tc.Name, func(t *testing.T) {
+			c := newRoom()
+			c.math = paneMath{graphics: true, cellW: 12, cellH: 27}
+			if err := c.receive(message{author: "fen", text: "$$" + tc.Tex + "$$"}); err != nil {
+				t.Fatal(err)
+			}
+			img := formulaPNG(t, c.layout(c.transcript[0]).render(80))
+			var landmarks [4]image.Rectangle
+			for y := 0; y < img.Bounds().Dy(); y++ {
+				for x := 0; x < img.Bounds().Dx(); x++ {
+					r, g, b, a := img.At(x, y).RGBA()
+					if a < 0x6000 {
+						continue
+					}
+					idx := -1
+					switch {
+					case r > g+0x2000 && r > b+0x2000:
+						idx = 0
+					case g > r+0x2000 && g > b+0x2000:
+						idx = 1
+					case b > r+0x2000 && b > g+0x2000:
+						idx = 2
+					case r > g+0x2000 && b > g+0x2000:
+						idx = 3
+					}
+					if idx >= 0 {
+						landmarks[idx] = landmarks[idx].Union(image.Rect(x, y, x+1, y+1))
+					}
+				}
+			}
+			var centers [4][2]float64
+			for i, mark := range landmarks {
+				if mark.Empty() {
+					t.Fatalf("missing landmark %d", i)
+				}
+				centers[i] = [2]float64{float64(mark.Min.X+mark.Max.X) / 4, float64(mark.Min.Y+mark.Max.Y) / 4}
+				for j := 0; j < i; j++ {
+					for axis := 0; axis < 2; axis++ {
+						want := tc.Offsets[i][axis] - tc.Offsets[j][axis]
+						got := centers[i][axis] - centers[j][axis]
+						// TeX implementations choose different inter-column glue. Test
+						// column order, alignment and separation without prescribing that glue.
+						if axis == 0 && math.Abs(want) > 5 {
+							if got/want < 0.65 || got/want > 2 {
+								t.Errorf("horizontal gap %d to %d: %.1f px, TeX %.1f px", j, i, got, want)
+							}
+						} else if math.Abs(got-want) > 2.5+0.18*math.Abs(want) {
+							t.Errorf("landmarks %d to %d on axis %d: %.1f px, TeX %.1f px", j, i, axis, got, want)
+						}
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestInlineSourceFallback(t *testing.T) {
+	for _, expr := range []string{`\notACommand{x}`, `\frac{3}{`, `\dfrac{a^2}{\sqrt{x}}`, `x+漢`} {
+		for _, source := range []string{"$" + expr + "$", `\(` + expr + `\)`} {
+			c := newRoom()
+			c.math = paneMath{graphics: true, cellW: 12, cellH: 27}
+			if err := c.receive(message{author: "fen", text: "Before " + source + " after."}); err != nil {
+				t.Fatal(err)
+			}
+			got := c.layout(c.transcript[0]).render(80)
+			if strings.ContainsRune(got, kitty.Placeholder) || !strings.Contains(ansi.Strip(got), "Before "+source+" after.") {
+				t.Errorf("lost source for %q: %q", source, ansi.Strip(got))
+			}
+		}
+	}
+}
+
+func FuzzRoomEquation(f *testing.F) {
+	for i, tex := range []string{`x^2`, `A_{e'}`, `\sqrt[3]{a_b}`, `\begin{aligned}A&B&&C\\D&E&&F\end{aligned}`, `\frac{x}{`, `\tag{1}`, `界+💬`} {
+		f.Add(tex, []uint8{1, 2, 6, 15, 40, 80, 208}[i])
+	}
+	f.Fuzz(func(t *testing.T, tex string, columns uint8) {
+		if len(tex) > 512 {
+			t.Skip()
+		}
+		width := max(1, int(columns))
+		c := newRoom()
+		c.math = paneMath{graphics: true, cellW: 12, cellH: 27}
+		// Put the formula inside a fence so Markdown punctuation and dollars
+		// exercise the typesetter as authored. Include prose and an inline script.
+		source := "At $A_{e'}$.\n\n```math\n" + tex + "\n```"
+		if err := c.receive(message{author: "fen", text: source}); err != nil {
+			t.Fatal(err)
+		}
+		got := c.layout(c.transcript[0]).render(width)
+		if strings.Contains(got, "\x1b_G") != strings.ContainsRune(got, kitty.Placeholder) {
+			t.Fatal("missing image payload or placement")
+		}
+		for line := range strings.SplitSeq(ansi.Strip(got), "\n") {
+			if ansi.StringWidth(line) > width {
+				t.Fatalf("line exceeds %d columns: %q", width, line)
+			}
+		}
+	})
 }

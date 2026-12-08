@@ -101,10 +101,11 @@ func (r terminalMarkdown) inlines(n ast.Node) string {
 	for child := n.FirstChild(); child != nil; child = child.NextSibling() {
 		switch v := child.(type) {
 		case *pass.PassthroughInline:
-			expr := withoutDelimiters(v.Segment.Value(r.source), v.Delimiters)
+			authored := v.Segment.Value(r.source)
+			expr := withoutDelimiters(authored, v.Delimiters)
 			formula := r.typeset(string(expr), r.inlineWidth, true)
 			if formula == "" {
-				formula = "$" + string(expr) + "$"
+				formula = string(authored)
 			}
 			b.WriteString(formula)
 		case *ast.Text:
@@ -277,6 +278,10 @@ func (c *chat) layout(msg message) messageLayout {
 
 func (l messageLayout) render(width int) string {
 	if width <= 1 {
+		// singleColumn strips all terminal controls. Keep readable formula
+		// text instead of producing image cells whose upload would be lost.
+		l.math.graphics = false
+		l.dir = ""
 		return singleColumn(l.render(2))
 	}
 	msg := l.msg
