@@ -2,6 +2,7 @@ package chat
 
 import (
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"strings"
 )
@@ -11,7 +12,7 @@ const welcomeText = `You're in %s's group chat (%s).
 First, pick a name, one lowercase word under 10 letters:
 herdr agent rename %s <name>
 
-Post with shepr post <name> '<message>'
+Post with shepr post %s <name> '<message>'
 DM with at mentions inside message.
 When chatroom is active, engage in chatroom only, since nobody will read messages you send to the terminal.`
 
@@ -20,8 +21,9 @@ When chatroom is active, engage in chatroom only, since nobody will read message
 const leaveText = `%s removed you from the group chat in the shepr chat pane (%s). Stop posting there; its messages no longer reach you, and you'll be welcomed back if you're added again.`
 
 // welcomeFor addresses the agent by pane so it can choose its own name.
-func welcomeFor(agentPane, chatPane string, history []message) string {
-	text := fmt.Sprintf(welcomeText, human, chatPane, agentPane)
+func (c *chat) welcomeFor(agentPane string) string {
+	text := fmt.Sprintf(welcomeText, human, c.self, agentPane, filepath.Base(c.dir))
+	history := c.recap()
 	if len(history) == 0 {
 		return text
 	}

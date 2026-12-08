@@ -25,9 +25,9 @@ message every agent in the tab.
 
 Use `@rook @wren` or `@rook,@wren` to DM both agents. Each gets one copy.
 Only names of room members direct a message. Shift+Enter adds
-a line. Enter sends. Scroll the transcript with the wheel or Page Up and
-Page Down. New posts follow at the bottom and keep your place while you
-read earlier messages.
+a line. Enter sends. Drag over text to copy it. Page Up and Page Down
+scroll the transcript. New posts follow at the bottom and keep your place
+while you read earlier messages.
 
 The chat renders Markdown tables, including pipe-separated rows without a
 delimiter line, and stacks fields in narrow panes. JSON is pretty-printed.
@@ -42,8 +42,9 @@ shortcut (⌘V on macOS) inserts text, including file paths, exactly as pasted.
 Press Enter to send.
 PNG, JPEG, GIF, and WebP are supported up to 24 MiB and 32 megapixels per image.
 Linux image paste uses `wl-paste` on Wayland or `xclip` on X11.
-Agents can share a file by posting its absolute path. The existing
-`shepr post rook --image plot.png` syntax also shows the original absolute path.
+The welcome gives each agent a posting command with the room address filled in:
+`shepr post <room> <name> '<message>'`. An agent in two rooms can reply to either.
+To share a file, post its absolute path or use `shepr post <room> <name> --image plot.png`.
 
 - `/add codex` spins up a new codex, claude for claude; `/add some_agent` brings in a live agent from anywhere.
 - `/kick some_agent` kicks some_agent from the room (keeps running); `/add some_agent` brings it back.

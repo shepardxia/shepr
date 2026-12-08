@@ -29,7 +29,7 @@ ctrl+v               paste an image or text from the clipboard
 ctrl+c               clear the draft or quit an empty draft
 tab                  complete a name or command
 up / down            move through input or recall sent messages at its ends
-wheel / pgup / pgdn  scroll the chat
+pgup / pgdn          scroll the chat
 shift+enter          new line (also alt+enter or ctrl+j)
 //help               send /help as text`
 
@@ -125,14 +125,6 @@ func (m *model) handle(msg tea.Msg) tea.Cmd {
 	case tea.ForegroundColorMsg:
 		if msg.Color != nil {
 			m.math.ink = color.NRGBAModel.Convert(msg.Color).(color.NRGBA)
-		}
-		return nil
-	case tea.MouseWheelMsg:
-		switch msg.Button {
-		case tea.MouseWheelUp:
-			m.history.scroll = -3
-		case tea.MouseWheelDown:
-			m.history.scroll = 3
 		}
 		return nil
 	case postMsg:
@@ -276,8 +268,8 @@ func (m *model) remember(text string) {
 
 func (m *model) View() tea.View {
 	v := tea.NewView("")
+	// Herdr handles drag-to-copy when the pane leaves mouse reporting off.
 	v.AltScreen = true
-	v.MouseMode = tea.MouseModeCellMotion
 	if m.width < 1 || m.height < 1 {
 		return v
 	}

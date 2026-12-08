@@ -84,7 +84,9 @@ func TestRoomConversation(t *testing.T) {
 		roster = append(roster, herdr.Agent{PaneID: name, Name: name, TabID: c.tab, Status: "idle"})
 	}
 	c.syncRoster(roster)
-	deliver() // room-entry prompts
+	if welcome := deliver(); len(welcome) != len(roster) || !strings.Contains(welcome[0], "shepr post "+filepath.Base(dir)+" <name>") {
+		t.Fatalf("missing room address in welcome: %q", welcome)
+	}
 	const question = "@fen,@rook and @fen: check $x_i$ with `@wren` and @unknown"
 	m.handle(tea.PasteMsg{Content: question})
 	m.handle(tea.KeyPressMsg{Code: tea.KeyEnter})
@@ -92,7 +94,7 @@ func TestRoomConversation(t *testing.T) {
 		t.Fatalf("directed prompts: %q", got)
 	}
 	result := make(chan error, 1)
-	go func() { result <- Post([]string{"fen", "--image", "/tmp/plot.png", "Here it is."}) }()
+	go func() { result <- Post([]string{filepath.Base(dir), "fen", "--image", "/tmp/plot.png", "Here it is."}) }()
 	select {
 	case err := <-result:
 		t.Fatalf("post missed its room: %v", err)

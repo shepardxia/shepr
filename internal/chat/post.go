@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 	"unicode"
 
@@ -25,9 +24,7 @@ type post struct {
 const postTimeout = 5 * time.Second
 
 type postReply struct {
-	Member         bool   `json:"member"`
-	SupportsImages bool   `json:"supports_images,omitempty"`
-	Error          string `json:"error,omitempty"`
+	Error string `json:"error,omitempty"`
 }
 
 type postMsg struct {
@@ -40,20 +37,22 @@ func roomsDir() (string, error) {
 	return filepath.Join(root, "shepr"), err
 }
 
-func parsePost(args []string) (post, error) {
-	usage := errors.New("usage: shepr post <name> [--image <path>]... [--] [message]")
-	if len(args) < 2 {
-		return post{}, usage
+// Post sends the message to the room named in the agent's welcome.
+func Post(args []string) error {
+	usage := errors.New("usage: shepr post <room> <name> [--image <path>]... [--] [message] (use the room from your welcome)")
+	if len(args) < 3 || !strings.HasPrefix(args[0], "chat-") || filepath.Base(args[0]) != args[0] {
+		return usage
 	}
-	p := post{Name: args[0]}
-	args = args[1:]
+	room, name := args[0], args[1]
+	var p post
+	args = args[2:]
 	for len(args) > 0 && args[0] == "--image" {
 		if len(args) < 2 || args[1] == "" {
-			return post{}, usage
+			return usage
 		}
 		path, err := filepath.Abs(args[1])
 		if err != nil {
-			return post{}, err
+			return err
 		}
 		p.Images = append(p.Images, path)
 		args = args[2:]
@@ -63,18 +62,9 @@ func parsePost(args []string) (post, error) {
 	}
 	p.Text = strings.Join(args, " ")
 	if strings.TrimSpace(p.Text) == "" && len(p.Images) == 0 {
-		return post{}, usage
+		return usage
 	}
-	return p, nil
-}
-
-// Post finds the caller's room before sending the message to it once.
-func Post(args []string) error {
-	p, err := parsePost(args)
-	if err != nil {
-		return err
-	}
-	agent, err := herdr.GetAgent(p.Name)
+	agent, err := herdr.GetAgent(name)
 	if err != nil {
 		return err
 	}
@@ -83,30 +73,11 @@ func Post(args []string) error {
 	if err != nil {
 		return err
 	}
-	// A room publishes this pane's address on join. Renaming the agent does
-	// not change its pane, and rooms that never welcomed it are not contacted.
-	paths, err := filepath.Glob(filepath.Join(root, "chat-*", p.Pane+".sock"))
+	conn, err := net.DialTimeout("unix", filepath.Join(root, room, "chat.sock"), postTimeout)
 	if err != nil {
 		return err
 	}
-	var conn net.Conn
-	for _, path := range paths {
-		candidate, err := net.DialTimeout("unix", path, postTimeout)
-		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED) {
-			continue // the room went away
-		}
-		if err != nil {
-			return err
-		}
-		defer candidate.Close()
-		if conn != nil {
-			return errors.New("your agent is in multiple chats; /kick it from one before posting")
-		}
-		conn = candidate
-	}
-	if conn == nil {
-		return errors.New("your agent is not in an open chat")
-	}
+	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(postTimeout))
 	if err := json.NewEncoder(conn).Encode(p); err != nil {
 		return err
@@ -189,22 +160,16 @@ func (p post) message() (message, error) {
 
 func (c *chat) acceptPost(msg message) postReply {
 	a := c.agents[msg.pane]
-	reply := postReply{Member: a != nil && a.member, SupportsImages: true}
-	if msg.text == "" && len(msg.images) == 0 {
-		return reply
-	}
-	if !reply.Member {
-		reply.Error = "your agent is not in this room"
-		return reply
+	if a == nil || !a.member {
+		return postReply{Error: "your agent is not in this room"}
 	}
 	msg.text = plainText(msg.text)
 	if strings.TrimSpace(msg.text) == "" && len(msg.images) == 0 {
-		reply.Error = "message is empty"
-		return reply
+		return postReply{Error: "message is empty"}
 	}
 	if msg.author == "" {
 		msg.author = a.info.Handle()
 	}
 	c.publish(msg)
-	return reply
+	return postReply{}
 }
