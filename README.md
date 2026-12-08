@@ -25,7 +25,9 @@ message every agent in the tab.
 
 Use `@rook @wren` or `@rook,@wren` to DM both agents. Each gets one copy.
 If a name is unknown, the draft stays open for correction. Shift+Enter adds
-a line. Enter sends.
+a line. Enter sends. Scroll the transcript with the wheel or Page Up and
+Page Down. New posts follow at the bottom and keep your place while you
+read earlier messages.
 
 The chat renders Markdown tables, including pipe-separated rows without a
 delimiter line, and stacks fields in narrow panes. JSON is pretty-printed.

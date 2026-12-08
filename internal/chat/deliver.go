@@ -30,9 +30,8 @@ func (c *chat) receive(msg message) error {
 		}
 	}
 	msg.author = strings.Join(strings.Fields(plainText(msg.author)), " ")
-	msg.body = parseBody(msg.text)
 	targets := map[string]bool{}
-	if names := msg.body.mentions(); len(names) > 0 {
+	if names := mentions(msg.text); len(names) > 0 {
 		msg.audience = directAudience
 		byName := map[string]string{}
 		for pane, a := range c.agents {

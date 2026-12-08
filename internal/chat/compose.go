@@ -90,14 +90,14 @@ func (m *model) pasteText(content string) tea.Cmd {
 	return cmd
 }
 
-func (m model) finishPaste(result pasteResult) (model, tea.Cmd) {
+func (m *model) finishPaste(result pasteResult) tea.Cmd {
 	if result.request != m.loading {
-		return m, nil
+		return nil
 	}
 	m.loading = nil
 	if result.err != nil {
 		m.c.note(result.err.Error())
-		return m, nil
+		return nil
 	}
 	var cmd tea.Cmd
 	if result.image.path != "" {
@@ -106,10 +106,9 @@ func (m model) finishPaste(result pasteResult) (model, tea.Cmd) {
 		cmd = m.pasteText(result.paste)
 	}
 	if result.request.sendWhenReady {
-		next, send := m.submit()
-		return next, tea.Batch(cmd, send)
+		return tea.Batch(cmd, m.submit())
 	}
-	return m, cmd
+	return cmd
 }
 
 func (m *model) add(arg string) tea.Cmd {

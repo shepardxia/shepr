@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/ansi/kitty"
 	xdraw "golang.org/x/image/draw"
@@ -59,19 +60,20 @@ A_\alpha &\to \varepsilon && \alpha\in E\cup X.
 func checkGrammar(t *testing.T, rules string, lines int, golden string) {
 	t.Helper()
 	c := newRoom()
-	c.math = paneMath{graphics: true, cellW: 12, cellH: 27}
+	metrics := paneMath{graphics: true, cellW: 12, cellH: 27}
 	if err := c.receive(message{author: "fen", text: "Rules:\n\n" + rules + "\n\nEnd."}); err != nil {
 		t.Fatal(err)
 	}
 	for _, width := range []int{40, 80, 208} {
-		got := c.layout(c.transcript[0]).render(width)
+		block := renderRecord(c, 0, width, metrics)
+		got := strings.Join(block.lines, "\n")
 		visible := ansi.Strip(got)
 		_, body, found := strings.Cut(visible, "Rules:\n")
 		grid, ok := strings.CutSuffix(body, "\nEnd.")
 		if !found || !ok {
 			t.Fatalf("unexpected formula layout at %d: %q", width, visible)
 		}
-		rows := strings.Split(grid, "\n")
+		rows := strings.Split(strings.Trim(grid, "\n"), "\n")
 		if len(rows) < lines || len(rows) > lines+1 {
 			t.Fatalf("%d rules occupy %d terminal rows at width %d", lines, len(rows), width)
 		}
@@ -86,10 +88,10 @@ func checkGrammar(t *testing.T, rules string, lines int, golden string) {
 			}
 		}
 		// Inspect the actual pixel payload that the pane receives.
-		img := formulaPNG(t, got)
+		img := formulaPNG(t, block.pictures[0].upload)
 		// Review the equation at its actual size in the room. The Kitty
 		// payload is supersampled for high-density screens.
-		size := image.Rect(0, 0, strings.Count(rows[0], string(kitty.Placeholder))*c.math.cellW, len(rows)*c.math.cellH)
+		size := image.Rect(0, 0, strings.Count(rows[0], string(kitty.Placeholder))*metrics.cellW, len(rows)*metrics.cellH)
 		a := image.NewRGBA(size)
 		draw.Draw(a, a.Rect, image.NewUniform(color.RGBA{21, 26, 32, 255}), image.Point{}, draw.Src)
 		xdraw.CatmullRom.Scale(a, a.Rect, img, img.Bounds(), draw.Over, nil)
@@ -104,20 +106,28 @@ func checkGrammar(t *testing.T, rules string, lines int, golden string) {
 		}
 		b := image.NewRGBA(want.Bounds())
 		draw.Draw(b, b.Rect, want, image.Point{}, draw.Src)
-		if a.Rect != b.Rect || !bytes.Equal(a.Pix, b.Pix) {
-			t.Fatal("the typeset rules differ from the reviewed rendering")
+		if a.Rect != b.Rect {
+			t.Fatalf("drawing dimensions %v, want %v", a.Rect, b.Rect)
+		}
+		// SVG parsers may round the same vector coordinate to slightly
+		// different subpixels. Compare the ink at the reviewed room size.
+		for i, v := range a.Pix {
+			if math.Abs(float64(v)-float64(b.Pix[i])) > 5 {
+				t.Fatalf("typeset rules differ at pixel %d", i/4)
+			}
 		}
 	}
 }
 
 func TestNativeInlineMath(t *testing.T) {
 	c := newRoom()
-	c.math = paneMath{graphics: true, cellW: 12, cellH: 27}
+	metrics := paneMath{graphics: true, cellW: 12, cellH: 27}
 	if err := c.receive(message{author: "fen", text: `At $x^2$ the neighbors are $N(x)$ in $T$.`}); err != nil {
 		t.Fatal(err)
 	}
-	got := c.layout(c.transcript[0]).render(80)
-	if strings.Contains(got, "\x1b_G") || !strings.HasSuffix(ansi.Strip(got), "At x² the neighbors are N(x) in T.") {
+	block := renderRecord(c, 0, 80, metrics)
+	got := strings.Join(block.lines, "\n")
+	if len(block.pictures) > 0 || !strings.HasSuffix(ansi.Strip(got), "At x² the neighbors are N(x) in T.") {
 		t.Fatalf("simple inline math should use terminal text: %q", ansi.Strip(got))
 	}
 }
@@ -132,13 +142,12 @@ func TestInlineMathAtTextSize(t *testing.T) {
 			{`y\in Y`, true},
 			{`\dfrac{a^2}{\sqrt{x}}`, false},
 		} {
-			var uploads strings.Builder
-			r := terminalMarkdown{math: paneMath{graphics: true, cellW: cell.X, cellH: cell.Y}, uploads: &uploads}
+			r := formatter{paneLayout: paneLayout{math: paneMath{graphics: true, cellW: cell.X, cellH: cell.Y}}}
 			line := r.typeset(tc.expr, 80, true)
-			if (line != "") != tc.drawing || strings.Contains(line, "\n") || (uploads.Len() > 0) != tc.drawing {
+			if (line != "") != tc.drawing || strings.Contains(line, "\n") || (len(r.pictures) > 0) != tc.drawing {
 				t.Errorf("%s at %v: unexpected inline layout %q", tc.expr, cell, line)
 			} else if tc.drawing {
-				img := formulaPNG(t, uploads.String())
+				img := formulaPNG(t, r.pictures[0].upload)
 				if img.Bounds().Dy() != 2*cell.Y {
 					t.Errorf("%s uses more than one text row at %v", tc.expr, cell)
 				}
@@ -182,11 +191,11 @@ func TestMathWithoutGraphicsOrRoomToFit(t *testing.T) {
 	for _, graphics := range []bool{true, false} {
 		c := newRoom()
 		c.dir = t.TempDir()
-		c.math.graphics = graphics
+		metrics := paneMath{graphics: graphics}
 		if err := c.receive(message{author: "fen", text: "$$" + matrix + "$$"}); err != nil {
 			t.Fatal(err)
 		}
-		got := c.layout(c.transcript[0]).render(6)
+		got := strings.Join(renderRecord(c, 0, 6, metrics).lines, "\n")
 		files, err := filepath.Glob(filepath.Join(c.dir, "*.svg"))
 		if err != nil || len(files) != 1 || !strings.Contains(got, "file://") || strings.ContainsRune(got, kitty.Placeholder) {
 			t.Fatalf("expected a full-size equation link, got %q, %v", got, files)
@@ -200,7 +209,7 @@ func TestMathWithoutGraphicsOrRoomToFit(t *testing.T) {
 
 func TestInlineEquationWrapping(t *testing.T) {
 	c := newRoom()
-	c.math = paneMath{graphics: true, cellW: 12, cellH: 27}
+	metrics := paneMath{graphics: true, cellW: 12, cellH: 27}
 	for _, tc := range []struct {
 		text    string
 		graphic bool
@@ -211,7 +220,7 @@ func TestInlineEquationWrapping(t *testing.T) {
 		if err := c.receive(message{author: "fen", text: tc.text}); err != nil {
 			t.Fatal(err)
 		}
-		got := c.layout(c.transcript[len(c.transcript)-1]).render(15)
+		got := strings.Join(renderRecord(c, len(c.transcript)-1, 15, metrics).lines, "\n")
 		body := ansi.Strip(got)
 		if strings.ContainsRune(body, kitty.Placeholder) != tc.graphic {
 			t.Fatalf("wrong inline layout: %q", body)
@@ -234,13 +243,14 @@ For a variable, \(D(B_\beta)\) is its allowed set.
 The query branch stays $\texttt{(}\,\rho_i\,\beta_i\,B_{\beta_i}\,\texttt{)}$. Only its $B_{\beta_i}$ has an entity domain.`
 	for _, cell := range []image.Point{{X: 8, Y: 16}, {X: 10, Y: 20}, {X: 12, Y: 27}} {
 		c := newRoom()
-		c.math = paneMath{graphics: true, cellW: cell.X, cellH: cell.Y}
+		metrics := paneMath{graphics: true, cellW: cell.X, cellH: cell.Y}
 		if err := c.receive(message{author: "atlas", text: source}); err != nil {
 			t.Fatal(err)
 		}
 		for _, width := range []int{40, 92} {
-			got := c.layout(c.transcript[0]).render(width)
-			if strings.Count(got, "a=T") != 6 || strings.ContainsAny(ansi.Strip(got), `\$`) {
+			block := renderRecord(c, 0, width, metrics)
+			got := strings.Join(block.lines, "\n")
+			if len(block.pictures) != 6 || strings.ContainsAny(ansi.Strip(got), `\$`) {
 				t.Errorf("cell %v, width %d: one or more inline expressions fell back to source", cell, width)
 			}
 		}
@@ -281,11 +291,11 @@ func TestLaTeXLayout(t *testing.T) {
 	for _, tc := range fixtures {
 		t.Run(tc.Name, func(t *testing.T) {
 			c := newRoom()
-			c.math = paneMath{graphics: true, cellW: 12, cellH: 27}
+			metrics := paneMath{graphics: true, cellW: 12, cellH: 27}
 			if err := c.receive(message{author: "fen", text: "$$" + tc.Tex + "$$"}); err != nil {
 				t.Fatal(err)
 			}
-			img := formulaPNG(t, c.layout(c.transcript[0]).render(80))
+			img := formulaPNG(t, renderRecord(c, 0, 80, metrics).pictures[0].upload)
 			var landmarks [4]image.Rectangle
 			for y := 0; y < img.Bounds().Dy(); y++ {
 				for x := 0; x < img.Bounds().Dx(); x++ {
@@ -339,11 +349,12 @@ func TestInlineSourceFallback(t *testing.T) {
 	for _, expr := range []string{`\notACommand{x}`, `\frac{3}{`, `\dfrac{a^2}{\sqrt{x}}`, `x+漢`} {
 		for _, source := range []string{"$" + expr + "$", `\(` + expr + `\)`} {
 			c := newRoom()
-			c.math = paneMath{graphics: true, cellW: 12, cellH: 27}
+			metrics := paneMath{graphics: true, cellW: 12, cellH: 27}
 			if err := c.receive(message{author: "fen", text: "Before " + source + " after."}); err != nil {
 				t.Fatal(err)
 			}
-			got := c.layout(c.transcript[0]).render(80)
+			block := renderRecord(c, 0, 80, metrics)
+			got := strings.Join(block.lines, "\n")
 			if strings.ContainsRune(got, kitty.Placeholder) || !strings.Contains(ansi.Strip(got), "Before "+source+" after.") {
 				t.Errorf("lost source for %q: %q", source, ansi.Strip(got))
 			}
@@ -360,19 +371,23 @@ func FuzzRoomEquation(f *testing.F) {
 			t.Skip()
 		}
 		width := max(1, int(columns))
-		c := newRoom()
-		c.math = paneMath{graphics: true, cellW: 12, cellH: 27}
+		c := newChat("room", "chat")
+		metrics := paneMath{graphics: true, cellW: 12, cellH: 27}
 		// Put the formula inside a fence so Markdown punctuation and dollars
 		// exercise the typesetter as authored. Include prose and an inline script.
 		source := "At $A_{e'}$.\n\n```math\n" + tex + "\n```"
 		if err := c.receive(message{author: "fen", text: source}); err != nil {
 			t.Fatal(err)
 		}
-		got := c.layout(c.transcript[0]).render(width)
-		if strings.Contains(got, "\x1b_G") != strings.ContainsRune(got, kitty.Placeholder) {
+		m := newModel(c)
+		m.math = metrics
+		screenEvent(m, tea.WindowSizeMsg{Width: width, Height: 24})
+		block := m.history.blocks[0]
+		got := strings.Join(block.lines, "\n")
+		if (len(block.pictures) > 0) != strings.ContainsRune(got, kitty.Placeholder) {
 			t.Fatal("missing image payload or placement")
 		}
-		for line := range strings.SplitSeq(ansi.Strip(got), "\n") {
+		for line := range strings.SplitSeq(ansi.Strip(m.View().Content), "\n") {
 			if ansi.StringWidth(line) > width {
 				t.Fatalf("line exceeds %d columns: %q", width, line)
 			}

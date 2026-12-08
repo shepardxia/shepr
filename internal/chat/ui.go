@@ -9,8 +9,10 @@ import (
 	"unicode"
 
 	"charm.land/bubbles/v2/textarea"
+	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/colorprofile"
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 
@@ -84,24 +86,24 @@ func (c *chat) addable() []string {
 }
 
 type model struct {
-	c        *chat
-	width    int
-	height   int
-	input    textarea.Model
-	sent     []string // what the human sent, oldest first
-	recall   int      // index into sent while recalling, len(sent) otherwise
-	draft    string   // the unsent text recalling set aside
-	printed  uint64
-	printing bool
-	images   []attachment
-	loading  *pendingPaste
-	pending  string // a command under way, shown until its result arrives
+	c       *chat
+	width   int
+	height  int
+	input   textarea.Model
+	sent    []string // what the human sent, oldest first
+	recall  int      // index into sent while recalling, len(sent) otherwise
+	draft   string   // the unsent text recalling set aside
+	math    paneMath
+	history history
+	images  []attachment
+	loading *pendingPaste
+	pending string // a command under way, shown until its result arrives
 }
 
 // doneMsg is a command's result.
 type doneMsg string
 
-func newModel(c *chat) model {
+func newModel(c *chat) *model {
 	in := textarea.New()
 	in.Prompt = "› "
 	in.Placeholder = "message the room · @name directs · /help"
@@ -118,118 +120,100 @@ func newModel(c *chat) model {
 	in.SetStyles(styles)
 	in.SetVirtualCursor(false)
 	in.Focus()
-	return model{c: c, input: in}
+	return &model{c: c, input: in, history: history{Model: viewport.New()}}
 }
 
-func (m model) Init() tea.Cmd {
+func (m *model) Init() tea.Cmd {
 	return tea.Batch(pollRoster, tea.RequestForegroundColor, tea.Raw(mathGraphicsQuery+ansi.WindowOp(16)))
 }
 
-type printedMsg struct{}
-
-func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	next, cmd := m.update(msg)
-	output := next.printNew()
-	return next, tea.Batch(append(next.c.dispatch(), cmd, output)...)
+func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	cmd := m.handle(msg)
+	return m, tea.Batch(append(m.c.dispatch(), cmd, m.reflow())...)
 }
 
-// Print one batch at a time so concurrent posts keep their transcript order.
-func (m *model) printNew() tea.Cmd {
-	if m.width < 1 || m.printing || m.printed == m.c.revision {
-		return nil
-	}
-	count := min(int(m.c.revision-m.printed), len(m.c.transcript))
-	layouts := make([]messageLayout, 0, count)
-	for _, msg := range m.c.transcript[len(m.c.transcript)-count:] {
-		layouts = append(layouts, m.c.layout(msg))
-	}
-	width := max(m.width-1, 1)
-	m.printed, m.printing = m.c.revision, true
-	return tea.Sequence(func() tea.Msg {
-		blocks := make([]string, len(layouts))
-		for i, layout := range layouts {
-			blocks[i] = layout.render(width)
-		}
-		return tea.Println(strings.Join(blocks, "\n"))()
-	}, func() tea.Msg { return printedMsg{} })
-}
-
-func (m model) update(msg tea.Msg) (model, tea.Cmd) {
+func (m *model) handle(msg tea.Msg) tea.Cmd {
 	switch msg := msg.(type) {
 	case uv.KittyGraphicsEvent:
 		if msg.Options.ID == mathQueryID {
-			m.c.math.graphics = string(msg.Payload) == "OK"
+			m.math.graphics = string(msg.Payload) == "OK"
+			if m.math.graphics {
+				return func() tea.Msg { return tea.ColorProfileMsg{Profile: colorprofile.TrueColor} }
+			}
 		}
-		return m, nil
+		return nil
 	case uv.CellSizeEvent:
 		if msg.Width > 0 && msg.Width <= 256 && msg.Height > 0 && msg.Height <= 256 {
-			m.c.math.cellW, m.c.math.cellH = msg.Width, msg.Height
+			m.math.cellW, m.math.cellH = msg.Width, msg.Height
 		}
-		return m, nil
+		return nil
 	case tea.ForegroundColorMsg:
 		if msg.Color != nil {
-			m.c.math.ink = color.NRGBAModel.Convert(msg.Color).(color.NRGBA)
+			m.math.ink = color.NRGBAModel.Convert(msg.Color).(color.NRGBA)
 		}
-		return m, nil
-	case printedMsg:
-		m.printing = false
-		return m, nil
+		return nil
+	case layoutBatch:
+		return m.install(msg)
+	case tea.MouseWheelMsg:
+		var cmd tea.Cmd
+		m.history.Model, cmd = m.history.Model.Update(msg)
+		return cmd
 	case message:
 		if err := m.c.receive(msg); err != nil {
 			m.c.note(err.Error())
 		}
-		return m, nil
+		return nil
 	case postMsg:
 		msg.reply <- m.c.acceptPost(msg.message)
-		return m, nil
+		return nil
 	case pollMsg:
-		return m, pollRoster
+		return pollRoster
 	case rosterMsg:
 		if msg.err == nil {
 			m.c.syncRoster(msg.agents)
 		}
-		return m, tea.Tick(pollGap, func(time.Time) tea.Msg { return pollMsg{} })
+		return tea.Tick(pollGap, func(time.Time) tea.Msg { return pollMsg{} })
 	case deliveredMsg:
 		m.c.delivered(msg)
-		return m, nil
+		return nil
 	case doneMsg:
 		m.pending = ""
 		m.c.note(string(msg))
-		return m, nil
+		return nil
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 		m.input.MaxHeight = max(1, min(8, m.height-1))
-		m.input.SetWidth(max(m.width-1, 1))
-		return m, nil
+		m.input.SetWidth(max(m.width, 1))
+		return nil
 	case pasteResult:
 		return m.finishPaste(msg)
 	case tea.PasteMsg:
 		if m.loading != nil {
 			m.loading.sendWhenReady = false
 		}
-		var cmd tea.Cmd
 		if path := pastedImagePath(msg.Content); path != "" && !isCommand(m.input.Value()) {
-			cmd = m.loadImage(path)
-		} else {
-			cmd = m.pasteText(msg.Content)
+			return m.loadImage(path)
 		}
-		return m, cmd
+		return m.pasteText(msg.Content)
 	case tea.KeyPressMsg:
 		if m.loading != nil {
 			m.loading.sendWhenReady = false
 		}
 		switch msg.String() {
+		case "pgup", "pgdown":
+			var cmd tea.Cmd
+			m.history.Model, cmd = m.history.Model.Update(msg)
+			return cmd
 		case "ctrl+v":
-			cmd := m.loadImage("")
-			return m, cmd
+			return m.loadImage("")
 		case "ctrl+c", "ctrl+d":
 			if m.input.Value() == "" && len(m.images) == 0 && m.loading == nil {
-				return m, tea.Quit
+				return tea.Quit
 			}
 			if msg.String() == "ctrl+c" {
 				m.input.Reset()
 				m.images, m.loading = nil, nil
-				return m, nil
+				return nil
 			}
 		case "enter":
 			return m.submit()
@@ -240,7 +224,7 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 					suffix := option[len([]rune(c.typed)):]
 					m.input.InsertString(string(suffix) + " ")
 				}
-				return m, nil
+				return nil
 			}
 		case "up":
 			// Line counts explicit newlines; RowOffset also accounts for
@@ -251,7 +235,7 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 				}
 				m.recall--
 				m.input.SetValue(m.sent[m.recall])
-				return m, nil
+				return nil
 			}
 		case "down":
 			line := m.input.LineInfo()
@@ -262,13 +246,13 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 				} else {
 					m.input.SetValue(m.sent[m.recall])
 				}
-				return m, nil
+				return nil
 			}
 		}
 	}
 	var cmd tea.Cmd
 	m.input, cmd = m.input.Update(msg)
-	return m, cmd
+	return cmd
 }
 
 func isCommand(text string) bool {
@@ -277,15 +261,15 @@ func isCommand(text string) bool {
 }
 
 // submit sends the input box as a message, or runs it as a command.
-func (m model) submit() (model, tea.Cmd) {
+func (m *model) submit() tea.Cmd {
 	text := m.input.Value()
 	trimmed := strings.TrimSpace(text)
 	if m.loading != nil {
 		m.loading.sendWhenReady = true
-		return m, nil
+		return nil
 	}
 	if trimmed == "" && len(m.images) == 0 {
-		return m, nil
+		return nil
 	}
 	if !isCommand(trimmed) {
 		if strings.HasPrefix(trimmed, "//") {
@@ -301,7 +285,7 @@ func (m model) submit() (model, tea.Cmd) {
 			m.images = nil
 			m.input.Reset()
 		}
-		return m, nil
+		return nil
 	}
 	text = trimmed
 	name, arg, _ := strings.Cut(text[1:], " ")
@@ -312,15 +296,15 @@ func (m model) submit() (model, tea.Cmd) {
 		}
 		if cmd.args != "" && arg == "" {
 			m.c.note("usage: /" + cmd.name + " " + cmd.args)
-			return m, nil
+			return nil
 		}
 		m.remember(text)
 		m.input.Reset()
-		work := cmd.run(&m, arg)
-		return m, work
+		work := cmd.run(m, arg)
+		return work
 	}
 	m.c.note("no command /" + name + "; /help lists them")
-	return m, nil
+	return nil
 }
 
 func (m *model) remember(text string) {
@@ -330,9 +314,12 @@ func (m *model) remember(text string) {
 	m.recall, m.draft = len(m.sent), ""
 }
 
-func (m model) View() tea.View {
+func (m *model) View() tea.View {
+	v := tea.NewView("")
+	v.AltScreen = true
+	v.MouseMode = tea.MouseModeCellMotion
 	if m.width < 1 || m.height < 1 {
-		return tea.NewView("")
+		return v
 	}
 	top := m.statusLine()
 	if c, ok := m.completion(); ok {
@@ -352,17 +339,20 @@ func (m model) View() tea.View {
 		}
 		top = strings.Join(names, "  ") + "  " + top
 	}
-	top = ansi.Truncate(top, max(m.width-1, 1), "…")
+	top = ansi.Truncate(top, m.width, "…")
 	input := lipgloss.NewStyle().MaxWidth(m.width).Render(m.input.View())
 	content := input
 	if m.height > 1 {
 		content = top + "\n" + input
 	}
-	v := tea.NewView(content)
+	if m.history.Height() > 0 {
+		content = m.history.View() + "\n" + content
+	}
+	v.Content = content
 	v.Cursor = m.input.Cursor()
 	if v.Cursor != nil {
 		if m.height > 1 {
-			v.Cursor.Position.Y++
+			v.Cursor.Position.Y += m.history.Height() + 1
 		}
 		if v.Cursor.Position.X >= m.width {
 			v.Cursor = nil
@@ -379,7 +369,7 @@ type completion struct {
 	blurb   map[string]string // shown beside an option
 }
 
-func (m model) completion() (completion, bool) {
+func (m *model) completion() (completion, bool) {
 	lines := strings.Split(m.input.Value(), "\n")
 	line := []rune(lines[m.input.Line()])
 	col := min(m.input.Column(), len(line))
@@ -474,7 +464,7 @@ func (c *chat) nameStyle(author, pane string) lipgloss.Style {
 }
 
 // statusLine lists members, their state, and any refused deliveries.
-func (m model) statusLine() string {
+func (m *model) statusLine() string {
 	c := m.c
 	ms := c.members()
 	if len(ms) == 0 {

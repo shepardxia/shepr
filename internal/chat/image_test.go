@@ -48,17 +48,17 @@ func TestComposeImages(t *testing.T) {
 	c := newRoom()
 	c.dir = t.TempDir()
 	m := newModel(c)
-	m, _ = m.update(tea.WindowSizeMsg{Width: 54, Height: 6})
-	m, cmd := m.update(tea.PasteMsg{Content: path})
+	m.handle(tea.WindowSizeMsg{Width: 54, Height: 6})
+	cmd := m.handle(tea.PasteMsg{Content: path})
 	if cmd == nil || m.loading == nil {
 		t.Fatal("attachment did not start")
 	}
 	m.input.SetValue("@rook,@missing review")
-	m, _ = m.submit()
+	m.submit()
 	if len(c.transcript) != 0 {
 		t.Fatal("submitted while loading")
 	}
-	m, _ = m.update(cmd())
+	m.handle(cmd())
 	if len(m.images) != 1 || !strings.Contains(ansi.Strip(m.View().Content), "my chart.png") {
 		t.Fatal("missing staged image")
 	}
@@ -66,12 +66,12 @@ func TestComposeImages(t *testing.T) {
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	m, _ = m.submit()
+	m.submit()
 	if len(m.images) != 1 || m.input.Value() != "@rook,@missing review" {
 		t.Fatal("rejection lost draft")
 	}
 	m.input.SetValue("@rook,@pauley review")
-	m, _ = m.submit()
+	m.submit()
 	msg := c.transcript[len(c.transcript)-1]
 	if m.input.Value() != "" || len(m.images) != 0 || len(msg.images) != 1 {
 		t.Fatal("failed to send attachment")
@@ -84,10 +84,10 @@ func TestComposeImages(t *testing.T) {
 	if original, err := os.ReadFile(stored); err != nil || !bytes.Equal(original, data) {
 		t.Fatal("original was not retained")
 	}
-	m, cmd = m.update(tea.PasteMsg{Content: "'" + stored + "'"})
-	m, _ = m.submit()
-	m, _ = m.update(cmd())
-	if len(c.recap()) != 1 || !strings.Contains(c.recap()[0].String(), stored) {
+	cmd = m.handle(tea.PasteMsg{Content: "'" + stored + "'"})
+	m.submit()
+	m.handle(cmd())
+	if recap := c.recap(); len(recap) != 1 || len(recap[0].images) != 1 || recap[0].String() != human+": "+recap[0].images[0].path {
 		t.Fatal("image-only broadcast missing from recap")
 	}
 }
@@ -102,7 +102,7 @@ func TestImagePostSocket(t *testing.T) {
 		done := make(chan struct{})
 		defer close(done)
 		defer client.Close()
-		go readPost(server, func(msg tea.Msg) { m.update(msg) }, done)
+		go readPost(server, func(msg tea.Msg) { m.handle(msg) }, done)
 		if err := json.NewEncoder(client).Encode(p); err != nil {
 			t.Fatal(err)
 		}
@@ -126,7 +126,7 @@ func TestImagePostSocket(t *testing.T) {
 	if len(c.transcript) != 1 || len(c.transcript[0].images) != 1 || len(c.agents["w1:p3"].pending) != 1 {
 		t.Fatal("image-only post handled like a membership probe")
 	}
-	if got := ansi.Strip(c.layout(c.transcript[0]).render(500)); !strings.HasSuffix(got, "\n"+path) {
+	if got := ansi.Strip(strings.Join(renderRecord(c, 0, 500).lines, "\n")); !strings.HasSuffix(got, "\n"+path) {
 		t.Fatalf("transcript lost the agent's original path: %q", got)
 	}
 	p.Images = append(p.Images, "relative.png")
@@ -144,15 +144,15 @@ func TestCanceledPasteCannotSendNextDraft(t *testing.T) {
 	c := newRoom()
 	c.dir = t.TempDir()
 	m := newModel(c)
-	m, first := m.update(tea.PasteMsg{Content: path})
-	m, _ = m.submit()
-	m, _ = m.update(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
-	m, next := m.update(tea.PasteMsg{Content: path})
-	m, _ = m.update(first())
+	first := m.handle(tea.PasteMsg{Content: path})
+	m.submit()
+	m.handle(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
+	next := m.handle(tea.PasteMsg{Content: path})
+	m.handle(first())
 	if m.loading == nil || len(m.images) != 0 || len(c.transcript) != 0 {
 		t.Fatal("a canceled paste changed the next draft")
 	}
-	m, _ = m.update(next())
+	m.handle(next())
 	if m.loading != nil || len(m.images) != 1 || len(c.transcript) != 0 {
 		t.Fatal("the next paste inherited the canceled send")
 	}

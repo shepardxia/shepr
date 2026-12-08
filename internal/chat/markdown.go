@@ -2,6 +2,12 @@ package chat
 
 import (
 	"bytes"
+	"encoding/json"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/yuin/goldmark/extension"
+	"regexp"
+	"strings"
+	"unicode"
 
 	pass "github.com/gohugoio/hugo-goldmark-extensions/passthrough"
 	"github.com/yuin/goldmark"
@@ -54,4 +60,58 @@ func (dollarParser) Parse(_ ast.Node, reader text.Reader, _ parser.Context) ast.
 func withoutDelimiters(source []byte, delimiters *pass.Delimiters) []byte {
 	source = bytes.TrimSpace(source)
 	return bytes.TrimSuffix(bytes.TrimPrefix(source, []byte(delimiters.Open)), []byte(delimiters.Close))
+}
+
+var markdown = goldmark.New(goldmark.WithExtensions(extension.GFM, roomMath{}))
+
+const mentionStart = `(?i)(?:^|[\s,;:!?("'\[\{])@`
+const handle = `[a-z][a-z0-9_-]*`
+
+var mentionRe = regexp.MustCompile(mentionStart + "(" + handle + ")")
+var mentionAtCursor = regexp.MustCompile(mentionStart + "(" + handle + "|)$")
+
+func plainText(s string) string {
+	s = strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(ansi.Strip(s))
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) && r != '\n' && r != '\t' {
+			return -1
+		}
+		return r
+	}, s)
+}
+
+func mentions(body string) []string {
+	if !strings.Contains(body, "@") || isJSON([]byte(body)) {
+		return nil
+	}
+	source := []byte(body)
+	root := markdown.Parser().Parse(text.NewReader(source))
+	var names []string
+	_ = ast.Walk(root, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
+		if entering {
+			switch n := node.(type) {
+			case *ast.CodeSpan:
+				return ast.WalkSkipChildren, nil
+			case *ast.Text:
+				for _, m := range mentionRe.FindAllSubmatch(n.Value(source), -1) {
+					names = append(names, string(m[1]))
+				}
+			}
+		}
+		return ast.WalkContinue, nil
+	})
+	return names
+}
+
+func isJSON(source []byte) bool {
+	s := bytes.TrimSpace(source)
+	return len(s) > 0 && (s[0] == '{' || s[0] == '[') && json.Valid(s)
+}
+
+func prettyJSON(source []byte) []byte {
+	var b bytes.Buffer
+	if json.Indent(&b, bytes.TrimSpace(source), "", "  ") == nil {
+		return b.Bytes()
+	}
+	return source
 }

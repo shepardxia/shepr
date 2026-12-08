@@ -35,7 +35,6 @@ const (
 // message is the source record for both display and newcomer recaps.
 type message struct {
 	author, pane, text string
-	body               markdownBody
 	images             []attachment
 	at                 time.Time
 	audience           audience
@@ -61,7 +60,6 @@ const (
 // captured arguments and return results; they never read or change this state.
 type chat struct {
 	tab, self, dir string
-	math           paneMath
 	agents         map[string]*agent
 	colors         map[string]int
 	transcript     []message
@@ -100,7 +98,8 @@ func (c *chat) record(msg message) {
 	msg.at = time.Now()
 	c.transcript = append(c.transcript, msg)
 	if len(c.transcript) > logSize {
-		c.transcript = slices.Clone(c.transcript[len(c.transcript)-logSize:])
+		c.transcript[0] = message{}
+		c.transcript = c.transcript[1:]
 	}
 	c.revision++
 }

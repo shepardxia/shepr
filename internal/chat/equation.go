@@ -1,13 +1,14 @@
 package chat
 
 import (
-	"errors"
+	"crypto/sha256"
 	"fmt"
 	"image/color"
 	"math"
 	"math/rand/v2"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync/atomic"
@@ -25,7 +26,7 @@ const mathQueryID = 31
 
 var mathGraphicsQuery = ansi.KittyGraphics([]byte("AAAA"), "a=q", fmt.Sprintf("i=%d", mathQueryID), "f=24", "s=1", "v=1")
 
-// A new room can start in a terminal with drawings still in its scrollback.
+// Choose image IDs independently of other programs that have used the pane.
 var firstImageID = rand.Uint32()
 var imageSerial atomic.Uint32
 
@@ -33,17 +34,6 @@ type paneMath struct {
 	graphics     bool
 	cellW, cellH int
 	ink          color.NRGBA
-}
-
-func (r terminalMarkdown) displayMath(expr []byte, width int) string {
-	indent := strings.Repeat(" ", min(2, max(0, width-2)))
-	width -= len(indent)
-	source := strings.TrimSpace(string(expr))
-	block := r.typeset(source, width, false)
-	if block == "" {
-		block = lipgloss.Wrap(source, width, "")
-	}
-	return indent + strings.ReplaceAll(block, "\n", "\n"+indent)
 }
 
 // Variables, function references and integer powers can share the terminal's
@@ -67,7 +57,7 @@ func nativeMath(s string) string {
 	return ""
 }
 
-func (r terminalMarkdown) typeset(formula string, width int, inline bool) string {
+func (r *formatter) typeset(formula string, width int, inline bool) string {
 	if len(formula) > 16<<10 {
 		return ""
 	}
@@ -94,7 +84,7 @@ func (r terminalMarkdown) typeset(formula string, width int, inline bool) string
 			ink = color.NRGBA{R: 220, G: 220, B: 220, A: 255}
 		}
 		if tree := eq.drawing(ink); tree != nil {
-			if cells := eq.place(tree, width, cw, ch, inline, r.uploads); cells != "" {
+			if cells := r.place(eq, tree, width, cw, ch, inline); cells != "" {
 				return cells
 			}
 		}
@@ -109,9 +99,10 @@ func (r terminalMarkdown) typeset(formula string, width int, inline bool) string
 
 // Draw in terminal pixels directly from the vector geometry. Ink and advance
 // can differ (for example an italic overhang). Keep both inside the placement.
-func (eq equation) place(tree *svg.Tree, width, cw, ch int, inline bool, uploads *strings.Builder) string {
+func (r *formatter) place(eq equation, tree *svg.Tree, width, cw, ch int, inline bool) string {
+	w, h := float64(tree.Size().Width()), float64(tree.Size().Height())
 	ink, ok := tree.Root().AbsStrokeBoundingBox()
-	if !ok || uploads == nil {
+	if !ok {
 		return ""
 	}
 	left, right := float64(ink.Left()), float64(ink.Right())
@@ -126,13 +117,13 @@ func (eq equation) place(tree *svg.Tree, width, cw, ch int, inline bool, uploads
 		}
 		// Prefer the prose baseline. A deep subscript or a high accent
 		// can use the row's remaining leading without clipping or scaling.
-		y = min(max(math.Round(0.78*rowHeight)-eq.baseline, -top), rowHeight-bottom)
-		cols = int(max(math.Round(eq.width/float64(cw)), math.Ceil((right-left)/float64(cw))))
+		y = min(max(math.Round(0.78*rowHeight)-(h-eq.descent), -top), rowHeight-bottom)
+		cols = int(max(math.Round(w/float64(cw)), math.Ceil((right-left)/float64(cw))))
 		advance := float64(cols * cw)
-		x = min(max((advance-eq.width)/2, -left), advance-right)
+		x = min(max((advance-w)/2, -left), advance-right)
 	} else {
-		left, right = min(left, 0), max(right, eq.width)
-		top, bottom = min(top, 0), max(bottom, eq.height)
+		left, right = min(left, 0), max(right, w)
+		top, bottom = min(top, 0), max(bottom, h)
 		const pad = 1
 		scale = min(1, (float64(width)*float64(cw)-2*pad)/(right-left))
 		if scale < 0.75 {
@@ -157,10 +148,11 @@ func (eq equation) place(tree *svg.Tree, width, cw, ch int, inline bool, uploads
 		Action: kitty.TransmitAndPut, Format: kitty.PNG, Transmission: kitty.Direct,
 		ID: id, Columns: cols, Rows: rows, VirtualPlacement: true, Chunk: true, Quiet: 2,
 	}
-	if err := kitty.EncodeGraphics(uploads, canvas.AsRGBA(), &placement); err != nil {
+	var upload strings.Builder
+	if err := kitty.EncodeGraphics(&upload, canvas.AsRGBA(), &placement); err != nil {
 		return ""
 	}
-	// Unicode placements follow their cells through native terminal scrollback.
+	r.pictures = append(r.pictures, picture{id, upload.String()})
 	var grid strings.Builder
 	for y := 0; y < rows; y++ {
 		if y > 0 {
@@ -183,15 +175,13 @@ func (eq equation) link(dir string, width int) string {
 	if tree == nil {
 		return ""
 	}
-	f, err := os.CreateTemp(dir, "equation-*.svg")
-	if err != nil {
-		return ""
+	data := tree.ToString()
+	path := filepath.Join(dir, fmt.Sprintf("equation-%x.svg", sha256.Sum256([]byte(data))))
+	if _, err := os.Stat(path); err != nil {
+		if !os.IsNotExist(err) || os.WriteFile(path, []byte(data), 0600) != nil {
+			return ""
+		}
 	}
-	_, err = f.WriteString(tree.ToString())
-	if errors.Join(err, f.Close()) != nil {
-		os.Remove(f.Name())
-		return ""
-	}
-	uri := (&url.URL{Scheme: "file", Path: f.Name()}).String()
+	uri := (&url.URL{Scheme: "file", Path: path}).String()
 	return lipgloss.Wrap(ansi.SetHyperlink(uri)+"Open typeset equation"+ansi.ResetHyperlink(), width, "")
 }

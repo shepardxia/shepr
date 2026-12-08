@@ -2,77 +2,71 @@ package chat
 
 import (
 	"bytes"
+	glam "charm.land/glamour/v2/ansi"
+	"charm.land/lipgloss/v2"
+	"charm.land/lipgloss/v2/table"
+	"github.com/charmbracelet/x/ansi"
+	ext "github.com/yuin/goldmark/extension/ast"
 	"strings"
 
-	"charm.land/lipgloss/v2"
+	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
-	ext "github.com/yuin/goldmark/extension/ast"
+	"github.com/yuin/goldmark/extension"
 	"github.com/yuin/goldmark/text"
 )
 
-// Collect physical rows from prose that contains a pipe. Code, math and GFM
-// tables are distinct nodes. Inline math can split a paragraph during parsing,
-// so use the text segments that survive those transformations.
-func looseRows(paragraph ast.Node, source []byte) []text.Segment {
-	var rows []text.Segment
-	for child := paragraph.FirstChild(); child != nil; child = child.NextSibling() {
-		t, ok := child.(*ast.Text)
-		if !ok || !bytes.ContainsRune(t.Value(source), '|') {
-			continue
-		}
-		offset := t.Segment.Start
-		if len(rows) > 0 && offset < rows[len(rows)-1].Stop {
-			continue
-		}
-		start := bytes.LastIndexByte(source[:offset], '\n') + 1
-		stop := len(source)
-		if nl := bytes.IndexByte(source[offset:], '\n'); nl >= 0 {
-			stop = offset + nl + 1
-		}
-		rows = append(rows, text.NewSegment(start, stop))
-	}
-	return rows
-}
+// Inspect physical paragraph lines before math splits them into inline nodes.
+// Goldmark already excludes code, block quotes and standard tables from this pass.
+var tableParser = goldmark.New(goldmark.WithExtensions(extension.Table)).Parser()
 
-// Insert delimiter rows for groups of adjacent rows with matching columns.
-// Goldmark can then handle alignment, escaped pipes and inline formatting.
-func looseTables(root ast.Node, source []byte) []byte {
-	var buf bytes.Buffer
+func addTableDelimiters(src []byte) []byte {
+	if !bytes.ContainsRune(src, '|') {
+		return src
+	}
+	root := tableParser.Parse(text.NewReader(src))
+	var out bytes.Buffer
 	pos := 0
-	for para := root.FirstChild(); para != nil; para = para.NextSibling() {
-		if para.Kind() != ast.KindParagraph {
+	for p := root.FirstChild(); p != nil; p = p.NextSibling() {
+		if p.Kind() != ast.KindParagraph || p.Lines().Len() < 2 {
 			continue
 		}
-		rows := looseRows(para, source)
-		for i := 0; i+1 < len(rows); {
-			first := rows[i]
-			cols := pipeColumns(first.Value(source))
-			start := i
+		lines := p.Lines()
+		first, last := lines.At(0), lines.At(lines.Len()-1)
+		if body := src[first.Start:last.Stop]; bytes.Contains(body, []byte("$$")) || bytes.Contains(body, []byte(`\[`)) {
+			continue
+		}
+		for i := 0; i+1 < lines.Len(); {
+			header := lines.At(i)
+			cols := pipeColumns(header.Value(src))
 			i++
-			if cols < 2 || first.Start < pos {
+			if cols < 2 {
 				continue
 			}
-			for i < len(rows) && rows[i].Start == rows[i-1].Stop && pipeColumns(rows[i].Value(source)) == cols {
-				i++
+			end := i
+			for ; end < lines.Len(); end++ {
+				line := lines.At(end)
+				if pipeColumns(line.Value(src)) != cols {
+					break
+				}
 			}
-			if i-start < 2 {
+			if end == i {
 				continue
 			}
-			buf.Write(source[pos:first.Stop])
-			buf.WriteString(strings.Repeat("|---", cols) + "|\n")
-			last := rows[i-1].Stop
-			buf.Write(source[first.Stop:last])
-			if last < len(source) && source[last] != '\n' {
-				buf.WriteByte('\n')
+			out.Write(src[pos:header.Stop])
+			out.WriteString(strings.Repeat("|---", cols) + "|\n")
+			pos = lines.At(end - 1).Stop
+			out.Write(src[header.Stop:pos])
+			if end < lines.Len() {
+				out.WriteByte('\n')
 			}
-			pos = last
+			i = end
 		}
 	}
-	if buf.Len() == 0 {
-		return nil
+	if pos == 0 {
+		return src
 	}
-	buf.Write(source[pos:])
-	return buf.Bytes()
+	out.Write(src[pos:])
+	return out.Bytes()
 }
 
 func pipeColumns(line []byte) int {
@@ -82,95 +76,65 @@ func pipeColumns(line []byte) int {
 	}
 	line = bytes.TrimSuffix(bytes.TrimPrefix(line, []byte("|")), []byte("|"))
 	n := 1
-	for i, b := range line {
-		if b == '|' && (i == 0 || line[i-1] != '\\') {
+	for i := 0; i < len(line); i++ {
+		switch line[i] {
+		case '\\':
+			i++
+		case '|':
 			n++
 		}
 	}
 	return n
 }
 
-// Fit whole columns first, then share the remaining cells between long columns.
-// In a narrow pane keep headers with their values by stacking each record.
-func (r terminalMarkdown) table(t *ext.Table, width int) string {
-	sizes := make([]int, len(t.Alignments))
+// Use the content's natural column widths. If the grid cannot fit, show each
+// record vertically so neither a heading nor a value is truncated.
+func (r *formatter) table(t *ext.Table, width int) string {
+	options := glam.Options{Styles: chatStyle, InlineTableLinks: true}
+	g, ctx := glam.NewRenderer(options), glam.NewRenderContext(options)
+	widths := make([]int, len(t.Alignments))
 	var rows [][]string
 	for row := t.FirstChild(); row != nil; row = row.NextSibling() {
-		cells := make([]string, 0, len(sizes))
+		fields := make([]string, 0, len(widths))
 		for cell := row.FirstChild(); cell != nil; cell = cell.NextSibling() {
-			s := r.inlines(cell)
-			i := len(cells)
-			sizes[i] = max(sizes[i], lipgloss.Width(s), 1)
-			cells = append(cells, s)
-		}
-		rows = append(rows, cells)
-	}
-	widths := columnWidths(sizes, width)
-	if widths == nil {
-		if len(rows) == 1 {
-			return lipgloss.Wrap(strings.Join(rows[0], "  "), width, "")
-		}
-		var records []string
-		for _, row := range rows[1:] {
-			var fields []string
-			for i, cell := range row {
-				fields = append(fields, lipgloss.Wrap(bold.Render(rows[0][i])+": "+cell, width, ""))
+			var b strings.Builder
+			for child := cell.FirstChild(); child != nil; child = child.NextSibling() {
+				e := g.NewElement(child, r.source).Renderer
+				if e == nil || e.Render(&b, ctx) != nil {
+					b.Write(child.Text(r.source))
+				}
 			}
-			records = append(records, strings.Join(fields, "\n"))
+			value := b.String()
+			i := len(fields)
+			widths[i] = max(widths[i], ansi.StringWidth(value))
+			fields = append(fields, value)
 		}
-		return strings.Join(records, "\n\n")
+		rows = append(rows, fields)
 	}
-	var lines []string
-	for j, row := range rows {
-		cells := make([]string, len(row))
-		for i, cell := range row {
-			style := lipgloss.NewStyle().Width(widths[i]).Bold(j == 0)
-			switch t.Alignments[i] {
-			case ext.AlignRight:
-				style = style.Align(lipgloss.Right)
-			case ext.AlignCenter:
-				style = style.Align(lipgloss.Center)
-			}
-			if i+1 < len(row) {
-				style = style.MarginRight(2)
-			}
-			cells[i] = style.Render(cell)
+	total := len(widths) - 1
+	for _, w := range widths {
+		total += w + 1
+	}
+	if total <= width || len(rows) == 1 {
+		return table.New().Headers(rows[0]...).Rows(rows[1:]...).BorderTop(false).BorderBottom(false).BorderLeft(false).BorderRight(false).
+			StyleFunc(func(row, col int) lipgloss.Style {
+				s := lipgloss.NewStyle().PaddingRight(1).Bold(row == table.HeaderRow)
+				switch t.Alignments[col] {
+				case ext.AlignRight:
+					return s.Align(lipgloss.Right)
+				case ext.AlignCenter:
+					return s.Align(lipgloss.Center)
+				}
+				return s
+			}).String()
+	}
+	var records []string
+	for _, row := range rows[1:] {
+		var fields []string
+		for i, v := range row {
+			fields = append(fields, bold.Render(rows[0][i])+": "+v)
 		}
-		lines = append(lines, lipgloss.JoinHorizontal(lipgloss.Top, cells...))
-		if j == 0 {
-			var bars []string
-			for _, w := range widths {
-				bars = append(bars, strings.Repeat("─", w))
-			}
-			lines = append(lines, faint.Render(strings.Join(bars, "  ")))
-		}
+		records = append(records, strings.Join(fields, "\n"))
 	}
-	return strings.Join(lines, "\n")
-}
-
-// Columns narrower than five cells are useful for short values. When longer
-// fields would also have to shrink that far, switch to stacked records.
-func columnWidths(sizes []int, width int) []int {
-	budget := width - 2*(len(sizes)-1)
-	minWidth := 0
-	for _, s := range sizes {
-		minWidth += min(s, 5)
-	}
-	if budget < minWidth {
-		return nil
-	}
-	widths := make([]int, len(sizes))
-	for budget > 0 {
-		before := budget
-		for i, size := range sizes {
-			if widths[i] < size && budget > 0 {
-				widths[i]++
-				budget--
-			}
-		}
-		if budget == before {
-			break
-		}
-	}
-	return widths
+	return strings.Join(records, "\n\n")
 }

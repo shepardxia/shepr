@@ -15,6 +15,7 @@ import (
 
 func newRoom() *chat {
 	c := newChat("w1:t1", "w1:p9")
+	c.prompt = func(string, string) error { return nil }
 	for i, name := range []string{"rook", "pauley"} {
 		info := herdr.Agent{Name: name, PaneID: fmt.Sprintf("w1:p%d", i+2), TabID: c.tab, Status: "idle"}
 		c.agents[info.PaneID] = &agent{info: info, member: true}
@@ -171,13 +172,12 @@ func TestKickDuringDelivery(t *testing.T) {
 }
 
 func TestInputAndMessageLayout(t *testing.T) {
-	var m tea.Model = newModel(newChat("w1:t1", "w1:p9"))
+	m := newModel(newChat("w1:t1", "w1:p9"))
 	text := "I’m adding the shared infobar contract now; I’ll expose its native view and a layout call."
-	m, _ = m.Update(message{author: "wren", text: text})
+	screenEvent(m, message{author: "wren", text: text})
 	for _, width := range []int{40, 24, 60} {
-		m, _ = m.Update(tea.WindowSizeMsg{Width: width, Height: 12})
-		c := m.(model).c
-		words := strings.Fields(ansi.Strip(c.layout(c.transcript[0]).render(width - 1)))
+		screenEvent(m, tea.WindowSizeMsg{Width: width, Height: 12})
+		words := strings.Fields(ansi.Strip(m.history.GetContent()))
 		if len(words) < 2 || strings.Join(words[2:], " ") != text {
 			t.Fatalf("clipped at width %d: %v", width, words)
 		}
@@ -187,29 +187,27 @@ func TestInputAndMessageLayout(t *testing.T) {
 		tea.KeyPressMsg{Code: tea.KeyEnter},
 		tea.WindowSizeMsg{Width: 30, Height: 8},
 	} {
-		m, _ = m.Update(event)
-		view := m.(model)
-		lines := strings.Split(ansi.Strip(view.View().Content), "\n")
-		if len(lines) > view.height {
+		screenEvent(m, event)
+		lines := strings.Split(ansi.Strip(m.View().Content), "\n")
+		if len(lines) > m.height {
 			t.Fatal("input exceeds pane height")
 		}
-		if view.View().AltScreen {
-			t.Fatal("alternate screen turns native scrolling into input keys")
+		if !m.View().AltScreen {
+			t.Fatal("chat must own its screen")
 		}
 		for _, line := range lines {
-			if ansi.StringWidth(line) > view.width {
+			if ansi.StringWidth(line) > m.width {
 				t.Fatalf("line overflows: %q", line)
 			}
 		}
-		if view.View().MouseMode != tea.MouseModeNone {
-			t.Fatal("mouse capture prevents native selection")
+		if m.View().MouseMode == tea.MouseModeNone {
+			t.Fatal("mouse wheel must reach history")
 		}
 	}
-	view := m.(model)
 	draft := "@missing keep this draft"
-	view.input.SetValue(draft)
-	view, _ = view.submit()
-	if view.input.Value() != draft {
+	m.input.SetValue(draft)
+	m.submit()
+	if m.input.Value() != draft {
 		t.Fatal("rejected message erased the draft")
 	}
 }
