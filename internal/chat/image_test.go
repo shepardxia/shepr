@@ -93,9 +93,8 @@ func TestComposeImages(t *testing.T) {
 }
 
 func TestImagePostSocket(t *testing.T) {
-	path, _ := testPNG(t)
+	path := filepath.Join(t.TempDir(), "fen_[alternating].png")
 	c := newRoom()
-	dir := t.TempDir()
 	m := newModel(c)
 	exchange := func(p post) postReply {
 		t.Helper()
@@ -103,7 +102,7 @@ func TestImagePostSocket(t *testing.T) {
 		done := make(chan struct{})
 		defer close(done)
 		defer client.Close()
-		go readPost(dir, server, func(msg tea.Msg) { m.update(msg) }, done)
+		go readPost(server, func(msg tea.Msg) { m.update(msg) }, done)
 		if err := json.NewEncoder(client).Encode(p); err != nil {
 			t.Fatal(err)
 		}
@@ -127,7 +126,10 @@ func TestImagePostSocket(t *testing.T) {
 	if len(c.transcript) != 1 || len(c.transcript[0].images) != 1 || len(c.agents["w1:p3"].pending) != 1 {
 		t.Fatal("image-only post handled like a membership probe")
 	}
-	p.Images = append(p.Images, filepath.Join(dir, "missing"))
+	if got := ansi.Strip(c.layout(c.transcript[0]).render(500)); !strings.HasSuffix(got, "\n"+path) {
+		t.Fatalf("transcript lost the agent's original path: %q", got)
+	}
+	p.Images = append(p.Images, "relative.png")
 	if r := exchange(p); r.Error == "" || len(c.transcript) != 1 {
 		t.Fatal("invalid image batch was partially posted")
 	}

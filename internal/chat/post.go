@@ -9,6 +9,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/shepardxia/shepr/internal/herdr"
@@ -162,13 +163,13 @@ func listenPosts(dir string, send func(tea.Msg), done <-chan struct{}) (func(), 
 			if err != nil {
 				return
 			}
-			go readPost(dir, conn, send, done)
+			go readPost(conn, send, done)
 		}
 	}()
 	return func() { listener.Close() }, nil
 }
 
-func readPost(dir string, conn net.Conn, send func(tea.Msg), done <-chan struct{}) {
+func readPost(conn net.Conn, send func(tea.Msg), done <-chan struct{}) {
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(postTimeout))
 	var p post
@@ -179,7 +180,7 @@ func readPost(dir string, conn net.Conn, send func(tea.Msg), done <-chan struct{
 		return
 	}
 	_ = conn.SetDeadline(time.Now().Add(p.timeout()))
-	msg, err := p.message(dir)
+	msg, err := p.message()
 	if err != nil {
 		result.Error = err.Error()
 		return
@@ -195,16 +196,14 @@ func readPost(dir string, conn net.Conn, send func(tea.Msg), done <-chan struct{
 	}
 }
 
-// Resolve paths off the UI loop. Publish the entire message only once all
-// attachments are readable.
-func (p post) message(dir string) (message, error) {
+// Agents share local paths. Keep them literal, including Markdown punctuation.
+func (p post) message() (message, error) {
 	msg := message{pane: p.Pane, author: p.Name, text: p.Text}
 	for _, path := range p.Images {
-		img, err := fileImage(dir, path)
-		if err != nil {
-			return message{}, err
+		if !filepath.IsAbs(path) || strings.IndexFunc(path, unicode.IsControl) >= 0 {
+			return message{}, errors.New("expected an absolute file path without control characters")
 		}
-		msg.images = append(msg.images, img)
+		msg.images = append(msg.images, attachment{name: path, path: path})
 	}
 	return msg, nil
 }

@@ -11,7 +11,7 @@ const welcomeText = `You're in %s's group chat (%s).
 First, pick a name, one lowercase word under 10 letters:
 herdr agent rename %s <name>
 
-Post with shepr post <name> [--image <path>] ['<message>']
+Post with shepr post <name> '<message>'
 Chat supports Markdown and LaTeX math.
 Read recent messages with: herdr pane read %s --lines 80
 
