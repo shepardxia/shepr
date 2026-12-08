@@ -25,9 +25,10 @@ message every agent in the tab.
 
 Use `@rook @wren` or `@rook,@wren` to DM both agents. Each gets one copy.
 Only names of room members direct a message. Shift+Enter adds
-a line. Enter sends. Drag over text to copy it. Page Up and Page Down
-scroll the transcript. New posts follow at the bottom and keep your place
-while you read earlier messages.
+a line. Enter sends. Drag over text to copy it. The wheel and Up/Down scroll
+the room by line. Page Up and Page Down scroll by page. Ctrl+P and Ctrl+N
+move through the draft and recall sent messages at its ends. New posts follow
+at the bottom and keep your place while you read earlier messages.
 
 The chat renders Markdown tables, including pipe-separated rows without a
 delimiter line, and stacks fields in narrow panes. JSON is pretty-printed.

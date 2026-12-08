@@ -28,7 +28,8 @@ const roomHelp = addUsage + `     start an agent here or bring a live agent into
 ctrl+v               paste an image or text from the clipboard
 ctrl+c               clear the draft or quit an empty draft
 tab                  complete a name or command
-up / down            move through input or recall sent messages at its ends
+ctrl+p / ctrl+n      move through the draft or recall sent messages at its ends
+wheel / up / down    scroll the chat by one line
 pgup / pgdn          scroll the chat
 f2                   toggle message source for copying
 shift+enter          new line (also alt+enter or ctrl+j)
@@ -100,7 +101,8 @@ func newModel(c *chat) *model {
 }
 
 func (m *model) Init() tea.Cmd {
-	return tea.Batch(pollRoster, tea.RequestForegroundColor, tea.Raw(mathGraphicsQuery+ansi.WindowOp(16)))
+	// Alternate scroll lets Herdr send wheel notches as arrows and keep drag-to-copy.
+	return tea.Batch(pollRoster, tea.RequestForegroundColor, tea.Raw(ansi.SetMode(ansi.DECMode(1007))+mathGraphicsQuery+ansi.WindowOp(16)))
 }
 
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -155,19 +157,35 @@ func (m *model) handle(msg tea.Msg) tea.Cmd {
 			m.loading.sendWhenReady = false
 		}
 		return m.pasteText(msg.Content)
-	case tea.KeyPressMsg:
-		if m.loading != nil {
-			m.loading.sendWhenReady = false
+	case tea.MouseWheelMsg:
+		switch msg.Button {
+		case tea.MouseWheelUp:
+			m.history.scroll = -1
+		case tea.MouseWheelDown:
+			m.history.scroll = 1
 		}
+		return nil
+	case tea.KeyPressMsg:
 		switch msg.String() {
-		case "f2":
-			m.display.source = !m.display.source
+		case "up":
+			m.history.scroll = -1
+			return nil
+		case "down":
+			m.history.scroll = 1
 			return nil
 		case "pgup":
 			m.history.scroll = -m.history.height
 			return nil
 		case "pgdown":
 			m.history.scroll = m.history.height
+			return nil
+		}
+		if m.loading != nil {
+			m.loading.sendWhenReady = false
+		}
+		switch msg.String() {
+		case "f2":
+			m.display.source = !m.display.source
 			return nil
 		case "ctrl+v":
 			return m.pasteClipboard()
@@ -189,7 +207,7 @@ func (m *model) handle(msg tea.Msg) tea.Cmd {
 				}
 				return nil
 			}
-		case "up":
+		case "ctrl+p":
 			// Line counts explicit newlines; RowOffset also accounts for
 			// wrapping, so a long paragraph still gets normal cursor movement.
 			if m.input.Line() == 0 && m.input.LineInfo().RowOffset == 0 && m.recall > 0 {
@@ -200,7 +218,7 @@ func (m *model) handle(msg tea.Msg) tea.Cmd {
 				m.input.SetValue(m.sent[m.recall])
 				return nil
 			}
-		case "down":
+		case "ctrl+n":
 			line := m.input.LineInfo()
 			if m.input.Line() == m.input.LineCount()-1 && line.RowOffset == line.Height-1 && m.recall < len(m.sent) {
 				m.recall++
