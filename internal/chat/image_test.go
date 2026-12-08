@@ -54,11 +54,6 @@ func TestComposeImages(t *testing.T) {
 	if cmd == nil || m.loading == nil {
 		t.Fatal("attachment did not start")
 	}
-	m.input.SetValue("@rook,@missing review")
-	m.submit()
-	if len(c.transcript) != 0 {
-		t.Fatal("submitted while loading")
-	}
 	m.handle(cmd())
 	if len(m.images) != 1 || !strings.Contains(ansi.Strip(m.View().Content), "my chart.png") {
 		t.Fatal("missing staged image")
@@ -66,10 +61,6 @@ func TestComposeImages(t *testing.T) {
 	stored := m.images[0].path
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
-	}
-	m.submit()
-	if len(m.images) != 1 || m.input.Value() != "@rook,@missing review" {
-		t.Fatal("rejection lost draft")
 	}
 	m.input.SetValue("@rook,@pauley review")
 	m.submit()

@@ -11,57 +11,44 @@ import (
 	"github.com/shepardxia/shepr/internal/herdr"
 )
 
-// receive accepts a message once, before acknowledging a post or starting I/O.
-func (c *chat) receive(msg message) error {
-	msg.text = plainText(msg.text)
-	if strings.TrimSpace(msg.text) == "" && len(msg.images) == 0 {
-		return errors.New("message is empty")
-	}
-	if msg.pane != "" {
-		a := c.agents[msg.pane]
-		if a == nil || !a.member {
-			return errors.New("your agent is not in this room")
-		}
-		if msg.author == "" {
-			msg.author = a.info.Handle()
-		}
-		if a.localReplies {
-			msg.audience = localAudience
-		}
-	}
+func (c *chat) publish(msg message) {
 	msg.author = strings.Join(strings.Fields(plainText(msg.author)), " ")
-	targets := map[string]bool{}
-	if names := mentions(msg.text); len(names) > 0 {
-		msg.audience = directAudience
-		byName := map[string]string{}
-		for pane, a := range c.agents {
-			if a.member {
-				byName[strings.ToLower(a.info.Handle())] = pane
-			}
-		}
-		for _, name := range names {
-			if strings.EqualFold(name, human) {
-				continue
-			}
-			pane, ok := byName[strings.ToLower(name)]
-			if !ok {
-				return fmt.Errorf("no one in the room goes by @%s", name)
-			}
-			targets[pane] = true
-		}
-	}
-	c.record(msg)
+	posted := c.record(msg)
+	recipients, visibility := c.recipients(msg)
+	posted.audience = visibility
 	text := msg.String()
-	for pane, a := range c.agents {
-		if a.member && pane != msg.pane && (msg.audience == roomAudience || targets[pane]) {
-			// A directed exchange stays local until the human addresses the room.
-			if msg.pane == "" || msg.audience == directAudience {
-				a.localReplies = msg.audience == directAudience
+	for _, a := range recipients {
+		if a.info.PaneID == msg.pane {
+			continue
+		}
+		if msg.pane == "" || visibility == privateAudience {
+			a.localReplies = visibility == privateAudience
+		}
+		a.pending = append(a.pending, text)
+	}
+}
+
+func (c *chat) recipients(msg message) ([]*agent, audience) {
+	names := mentions(msg.text)
+	owner := strings.ToLower(human)
+	toHuman := names[owner]
+	delete(names, owner)
+	var members, addressed []*agent
+	for _, a := range c.agents {
+		if a.member {
+			members = append(members, a)
+			if names[strings.ToLower(a.info.Handle())] {
+				addressed = append(addressed, a)
 			}
-			a.pending = append(a.pending, text)
 		}
 	}
-	return nil
+	if toHuman || len(addressed) > 0 {
+		return addressed, privateAudience
+	}
+	if sender := c.agents[msg.pane]; sender != nil && sender.localReplies {
+		return nil, privateAudience
+	}
+	return members, roomAudience
 }
 
 // attempt identifies the one batch in flight for a pane. Resetting membership

@@ -220,9 +220,7 @@ The query branch stays $\texttt{(}\,\rho_i\,\beta_i\,B_{\beta_i}\,\texttt{)}$. O
 func TestMathDelivery(t *testing.T) {
 	const source = `@rook check $x^2 + \text{@pauley}$`
 	c := newRoom()
-	if err := c.receive(message{author: "lee", text: source}); err != nil {
-		t.Fatal(err)
-	}
+	c.publish(message{author: "lee", text: source})
 	got := c.agents["w1:p2"].pending
 	if len(got) != 1 || got[0] != "lee: "+source || len(c.agents["w1:p3"].pending) != 0 {
 		t.Fatalf("wrong math delivery: %v", got)
@@ -325,9 +323,7 @@ func FuzzRoomEquation(f *testing.F) {
 		// Put the formula inside a fence so Markdown punctuation and dollars
 		// exercise the typesetter as authored. Include prose and an inline script.
 		source := "At $A_{e'}$.\n\n```math\n" + tex + "\n```"
-		if err := c.receive(message{author: "fen", text: source}); err != nil {
-			t.Fatal(err)
-		}
+		c.publish(message{author: "fen", text: source})
 		m := newModel(c)
 		m.math = metrics
 		m.Update(tea.WindowSizeMsg{Width: width, Height: 24})

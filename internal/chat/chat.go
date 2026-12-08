@@ -27,8 +27,7 @@ type audience uint8
 
 const (
 	roomAudience audience = iota
-	directAudience
-	localAudience
+	privateAudience
 	noteAudience
 )
 
@@ -94,7 +93,7 @@ func Run() error {
 	return err
 }
 
-func (c *chat) record(msg message) {
+func (c *chat) record(msg message) *message {
 	msg.at = time.Now()
 	c.transcript = append(c.transcript, msg)
 	if len(c.transcript) > logSize {
@@ -102,6 +101,7 @@ func (c *chat) record(msg message) {
 		c.transcript = c.transcript[1:]
 		c.firstMessage++
 	}
+	return &c.transcript[len(c.transcript)-1]
 }
 
 func (c *chat) note(text string) {

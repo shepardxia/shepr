@@ -75,13 +75,13 @@ func plainText(s string) string {
 	}, s)
 }
 
-func mentions(body string) []string {
+func mentions(body string) map[string]bool {
 	if !strings.Contains(body, "@") || isJSON([]byte(body)) {
 		return nil
 	}
 	source := []byte(body)
 	root := markdown.Parser().Parse(text.NewReader(source))
-	var names []string
+	names := map[string]bool{}
 	_ = ast.Walk(root, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
 		if entering {
 			switch n := node.(type) {
@@ -89,7 +89,7 @@ func mentions(body string) []string {
 				return ast.WalkSkipChildren, nil
 			case *ast.Text:
 				for _, m := range mentionRe.FindAllSubmatch(n.Value(source), -1) {
-					names = append(names, string(m[1]))
+					names[strings.ToLower(string(m[1]))] = true
 				}
 			}
 		}

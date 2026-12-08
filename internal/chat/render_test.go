@@ -89,9 +89,7 @@ func TestMathInLooseTable(t *testing.T) {
 func TestNarrowPaneResize(t *testing.T) {
 	c := newRoom()
 	s := "**測試** 👩🏽‍💻\n\n| run | Δ |\n|---|---|\n| v35 | 界 |\n\n```\n  長い longwordlongwordlongword\n```"
-	if err := c.receive(message{author: "猫", text: s}); err != nil {
-		t.Fatal(err)
-	}
+	c.publish(message{author: "猫", text: s})
 	m := newModel(c)
 	m.input.SetValue(strings.Repeat("長い👩🏽‍💻 hello\n", 12))
 	for _, width := range []int{74, 35, 9, 4, 3, 2, 1, 60} {

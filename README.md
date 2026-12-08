@@ -24,7 +24,7 @@ Press `prefix+m`. A chat pane opens across the bottom of the tab. Type to
 message every agent in the tab.
 
 Use `@rook @wren` or `@rook,@wren` to DM both agents. Each gets one copy.
-If a name is unknown, the draft stays open for correction. Shift+Enter adds
+Only names of room members direct a message. Shift+Enter adds
 a line. Enter sends. Scroll the transcript with the wheel or Page Up and
 Page Down. New posts follow at the bottom and keep your place while you
 read earlier messages.

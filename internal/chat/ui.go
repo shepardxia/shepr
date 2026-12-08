@@ -232,7 +232,7 @@ func isCommand(text string) bool {
 
 // submit sends the input box as a message, or runs it as a command.
 func (m *model) submit() tea.Cmd {
-	text := m.input.Value()
+	text := plainText(m.input.Value())
 	trimmed := strings.TrimSpace(text)
 	if m.loading != nil {
 		m.loading.sendWhenReady = true
@@ -248,13 +248,10 @@ func (m *model) submit() tea.Cmd {
 		if trimmed == "" {
 			text = ""
 		}
-		if err := m.c.receive(message{author: human, text: text, images: m.images}); err != nil {
-			m.c.note(err.Error())
-		} else {
-			m.remember(text)
-			m.images = nil
-			m.input.Reset()
-		}
+		m.c.publish(message{author: human, text: text, images: m.images})
+		m.remember(text)
+		m.images = nil
+		m.input.Reset()
 		return nil
 	}
 	name, arg, _ := strings.Cut(trimmed, " ")

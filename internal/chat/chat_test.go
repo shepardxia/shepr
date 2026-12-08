@@ -25,28 +25,15 @@ func newRoom() *chat {
 
 func TestPrivateExchange(t *testing.T) {
 	c := newRoom()
-	for _, msg := range []message{
-		{author: human, text: "@missing please review this"},
-		{pane: "w1:p2", text: "@rook @missing mixed recipients"},
-	} {
-		if err := c.receive(msg); err == nil {
-			t.Fatal("accepted a message with an unknown recipient")
-		}
-	}
-	if len(c.transcript) != 0 || len(c.dispatch()) != 0 {
-		t.Fatal("rejected message was recorded or partially delivered")
-	}
 	var targets []string
 	c.prompt = func(pane, _ string) error { targets = append(targets, pane); return nil }
 	for _, msg := range []message{
 		{author: human, text: "@rook question"},
 		{pane: "w1:p3", text: "room message"},
-		{pane: "w1:p2", text: "answer"},
+		{pane: "w1:p2", text: "answer about @mentions"},
 		{pane: "w1:p2", text: "private follow-up about `@pauley`"},
 	} {
-		if err := c.receive(msg); err != nil {
-			t.Fatal(err)
-		}
+		c.publish(msg)
 		for _, cmd := range c.dispatch() {
 			c.delivered(cmd().(deliveredMsg))
 		}
@@ -57,10 +44,8 @@ func TestPrivateExchange(t *testing.T) {
 	if recap := c.recap(); len(recap) != 1 || recap[0].text != "room message" {
 		t.Fatalf("private exchange leaked into newcomer recap: %v", recap)
 	}
-	for _, msg := range []message{{author: human, text: "back to the room"}, {pane: "w1:p2", text: "room reply"}} {
-		if err := c.receive(msg); err != nil {
-			t.Fatal(err)
-		}
+	for _, msg := range []message{{author: human, text: "back to the room to discuss @mentions"}, {pane: "w1:p2", text: "room reply"}} {
+		c.publish(msg)
 		for _, cmd := range c.dispatch() {
 			c.delivered(cmd().(deliveredMsg))
 		}
@@ -68,9 +53,7 @@ func TestPrivateExchange(t *testing.T) {
 	if len(targets) != 5 || targets[4] != "w1:p3" || len(c.recap()) != 3 {
 		t.Fatal("addressing the room did not restore shared replies")
 	}
-	if err := c.receive(message{pane: "w1:p2", text: "@" + human + " this is for you"}); err != nil {
-		t.Fatal(err)
-	}
+	c.publish(message{pane: "w1:p2", text: "@" + human + " this is for you"})
 	if len(c.dispatch()) != 0 {
 		t.Fatal("reply addressed to the human prompted the agents")
 	}
@@ -79,9 +62,12 @@ func TestPrivateExchange(t *testing.T) {
 func TestMultipleMentions(t *testing.T) {
 	c := newRoom()
 	c.agents["third"] = &agent{info: herdr.Agent{Name: "wren", PaneID: "third"}, member: true}
-	text := "(@Rook,@pauley), @rook. Email x@example.com or use `@literal`."
-	if err := c.receive(message{author: human, text: text}); err != nil {
-		t.Fatal(err)
+	text := "(@Rook,@pauley), @rook. Email x@example.com or use @mentions and `@wren`."
+	m := newModel(c)
+	m.input.SetValue(text)
+	m.submit()
+	if m.input.Value() != "" || len(c.transcript) != 1 || c.transcript[0].text != text {
+		t.Fatal("composer did not post the original message")
 	}
 	if len(c.recap()) != 0 {
 		t.Fatal("direct message in room recap")
@@ -96,14 +82,11 @@ func TestMultipleMentions(t *testing.T) {
 		}
 		a.pending = nil
 	}
-	if err := c.receive(message{pane: "w1:p2", text: "@wren, @pauley and @rook"}); err != nil {
-		t.Fatal(err)
+	if reply := c.acceptPost(message{pane: "w1:p2", text: "@wren, @pauley and @rook, regarding @mentions"}); reply.Error != "" {
+		t.Fatal(reply.Error)
 	}
 	if len(c.agents["third"].pending) != 1 || len(c.agents["w1:p3"].pending) != 1 || len(c.agents["w1:p2"].pending) != 0 {
 		t.Fatal("explicit reply did not reach the other named panes")
-	}
-	if err := c.receive(message{author: human, text: "@rook,@typo"}); err == nil || len(c.transcript) != 2 {
-		t.Fatal("partial send for unknown target")
 	}
 }
 
@@ -204,12 +187,6 @@ func TestInputAndMessageLayout(t *testing.T) {
 		if m.View().MouseMode == tea.MouseModeNone {
 			t.Fatal("mouse wheel must reach history")
 		}
-	}
-	draft := "@missing keep this draft"
-	m.input.SetValue(draft)
-	m.submit()
-	if m.input.Value() != draft {
-		t.Fatal("rejected message erased the draft")
 	}
 }
 

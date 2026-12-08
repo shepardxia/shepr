@@ -208,8 +208,16 @@ func (c *chat) acceptPost(msg message) postReply {
 	}
 	if !reply.Member {
 		reply.Error = "your agent is not in this room"
-	} else if err := c.receive(msg); err != nil {
-		reply.Error = err.Error()
+		return reply
 	}
+	msg.text = plainText(msg.text)
+	if strings.TrimSpace(msg.text) == "" && len(msg.images) == 0 {
+		reply.Error = "message is empty"
+		return reply
+	}
+	if msg.author == "" {
+		msg.author = a.info.Handle()
+	}
+	c.publish(msg)
 	return reply
 }
