@@ -1,7 +1,6 @@
 package chat
 
 import (
-	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"image"
@@ -25,7 +24,7 @@ func TestRoomMath(t *testing.T) {
 		source string
 		want   []string
 	}{
-		{"Before $x^2$ after.", []string{"Before x² after."}},
+		{"Before $x^2$ after.", []string{"Before $x^2$ after."}},
 		{"before\n$$\\frac{1}{2}$$\nafter", []string{"before", `\frac{1}{2}`, "after"}},
 		{"$$\n\\frac{1}{2}\n$$\nafter", []string{`\frac{1}{2}`, "after"}},
 		{"A `$x^2$` costs $2 or $3.", []string{"$x^2$", "$2 or $3."}},
@@ -119,19 +118,6 @@ func checkGrammar(t *testing.T, rules string, lines int, golden string) {
 	}
 }
 
-func TestNativeInlineMath(t *testing.T) {
-	c := newRoom()
-	metrics := paneMath{graphics: true, cellW: 12, cellH: 27}
-	if err := c.receive(message{author: "fen", text: `At $x^2$ the neighbors are $N(x)$ in $T$.`}); err != nil {
-		t.Fatal(err)
-	}
-	block := renderRecord(c, 0, 80, metrics)
-	got := strings.Join(block.lines, "\n")
-	if len(block.pictures) > 0 || !strings.HasSuffix(ansi.Strip(got), "At x² the neighbors are N(x) in T.") {
-		t.Fatalf("simple inline math should use terminal text: %q", ansi.Strip(got))
-	}
-}
-
 func TestInlineMathAtTextSize(t *testing.T) {
 	for _, cell := range []image.Point{{X: 8, Y: 16}, {X: 12, Y: 27}, {X: 16, Y: 36}} {
 		for _, tc := range []struct {
@@ -142,7 +128,7 @@ func TestInlineMathAtTextSize(t *testing.T) {
 			{`y\in Y`, true},
 			{`\dfrac{a^2}{\sqrt{x}}`, false},
 		} {
-			r := formatter{paneLayout: paneLayout{math: paneMath{graphics: true, cellW: cell.X, cellH: cell.Y}}}
+			r := formatter{math: paneMath{graphics: true, cellW: cell.X, cellH: cell.Y}}
 			line := r.typeset(tc.expr, 80, true)
 			if (line != "") != tc.drawing || strings.Contains(line, "\n") || (len(r.pictures) > 0) != tc.drawing {
 				t.Errorf("%s at %v: unexpected inline layout %q", tc.expr, cell, line)
@@ -190,19 +176,9 @@ func TestMathWithoutGraphicsOrRoomToFit(t *testing.T) {
 	const matrix = `\begin{bmatrix}12345&67890\\11111&22222\end{bmatrix}`
 	for _, graphics := range []bool{true, false} {
 		c := newRoom()
-		c.dir = t.TempDir()
-		metrics := paneMath{graphics: graphics}
-		if err := c.receive(message{author: "fen", text: "$$" + matrix + "$$"}); err != nil {
-			t.Fatal(err)
-		}
-		got := strings.Join(renderRecord(c, 0, 6, metrics).lines, "\n")
-		files, err := filepath.Glob(filepath.Join(c.dir, "*.svg"))
-		if err != nil || len(files) != 1 || !strings.Contains(got, "file://") || strings.ContainsRune(got, kitty.Placeholder) {
-			t.Fatalf("expected a full-size equation link, got %q, %v", got, files)
-		}
-		svg, err := os.ReadFile(files[0])
-		if err != nil || !bytes.Contains(svg, []byte("<path")) {
-			t.Fatal("missing equation glyphs in SVG")
+		block := c.render(message{text: "$$" + matrix + "$$"}, 6, paneMath{graphics: graphics})
+		if len(block.pictures) != 0 || !strings.Contains(strings.Join(block.lines[1:], ""), matrix) {
+			t.Fatal("a display that cannot fit should retain its TeX")
 		}
 	}
 }
@@ -215,7 +191,7 @@ func TestInlineEquationWrapping(t *testing.T) {
 		graphic bool
 	}{
 		{"Near the edge $A_{e'}$ here.", true},
-		{"oneverylongidentifier$A_{e'}$tail", false},
+		{"oneverylongidentifier$A_{e'}$tail", true},
 	} {
 		if err := c.receive(message{author: "fen", text: tc.text}); err != nil {
 			t.Fatal(err)
@@ -381,8 +357,8 @@ func FuzzRoomEquation(f *testing.F) {
 		}
 		m := newModel(c)
 		m.math = metrics
-		screenEvent(m, tea.WindowSizeMsg{Width: width, Height: 24})
-		block := m.history.blocks[0]
+		m.Update(tea.WindowSizeMsg{Width: width, Height: 24})
+		block := m.history.cache[0]
 		got := strings.Join(block.lines, "\n")
 		if (len(block.pictures) > 0) != strings.ContainsRune(got, kitty.Placeholder) {
 			t.Fatal("missing image payload or placement")

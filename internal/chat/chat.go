@@ -63,7 +63,7 @@ type chat struct {
 	agents         map[string]*agent
 	colors         map[string]int
 	transcript     []message
-	revision       uint64
+	firstMessage   int // absolute index of transcript[0]
 	prompt         func(pane, text string) error
 }
 
@@ -100,8 +100,8 @@ func (c *chat) record(msg message) {
 	if len(c.transcript) > logSize {
 		c.transcript[0] = message{}
 		c.transcript = c.transcript[1:]
+		c.firstMessage++
 	}
-	c.revision++
 }
 
 func (c *chat) note(text string) {

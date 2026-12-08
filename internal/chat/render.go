@@ -1,39 +1,22 @@
 package chat
 
 import (
-	"bytes"
+	"fmt"
 	"html"
 	"net/url"
 	"strings"
 	"unicode"
 
-	glam "charm.land/glamour/v2/ansi"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	pass "github.com/gohugoio/hugo-goldmark-extensions/passthrough"
 	"github.com/yuin/goldmark/ast"
 	ext "github.com/yuin/goldmark/extension/ast"
-	"github.com/yuin/goldmark/renderer"
 	"github.com/yuin/goldmark/text"
 	"github.com/yuin/goldmark/util"
 )
 
 var bold = lipgloss.NewStyle().Bold(true)
-
-var chatStyle = func() glam.StyleConfig {
-	var s glam.StyleConfig
-	s.Strong.Bold, s.Heading.Bold, s.Emph.Italic = new(true), new(true), new(true)
-	s.Strikethrough.CrossedOut = new(true)
-	s.Heading.BlockSuffix = "\n"
-	s.HorizontalRule.Format = "───"
-	s.List.LevelIndent, s.Item.BlockPrefix, s.Enumeration.BlockPrefix = 2, "• ", ". "
-	s.Task.Ticked, s.Task.Unticked = "☑ ", "☐ "
-	s.BlockQuote.Indent, s.BlockQuote.IndentToken = new(uint(1)), new("│")
-	s.CodeBlock.Theme = "native"
-	s.Code.Color = new("6")
-	s.LinkText.Bold, s.ImageText.Bold = new(true), new(true)
-	return s
-}()
 
 type picture struct {
 	id     int
@@ -44,170 +27,142 @@ type renderedMessage struct {
 	pictures []picture
 }
 
-type paneLayout struct {
-	width int
-	math  paneMath
-	dir   string
-}
-
-// Each render owns its parse tree. Source records can be delivered or reflowed independently.
 type formatter struct {
-	paneLayout
-	styles   roomStyles
+	math     paneMath
 	source   []byte
 	pictures []picture
 }
 
-type roomStyles map[string]lipgloss.Style
-
-func (c *chat) styles() roomStyles {
-	s := roomStyles{human: c.nameStyle(human, "")}
-	for pane := range c.colors {
-		s[pane] = c.nameStyle("", pane)
-	}
-	for _, a := range c.members() {
-		s["@"+strings.ToLower(a.Handle())] = c.nameStyle(a.Handle(), a.PaneID)
-	}
-	return s
-}
-
-func (d paneLayout) render(msg message, styles roomStyles) renderedMessage {
-	author, ok := styles[msg.pane]
-	if msg.pane == "" && msg.author == human {
-		author, ok = styles[human]
-	}
-	if !ok {
-		author = bold
-	}
+func (c *chat) render(msg message, width int, math paneMath) renderedMessage {
 	if msg.audience == noteAudience {
-		return renderedMessage{lines: strings.Split(faint.Render(lipgloss.Wrap(msg.text, d.width, "")), "\n")}
+		return renderedMessage{lines: strings.Split(faint.Render(lipgloss.Wrap(msg.text, width, "")), "\n")}
 	}
-	r := formatter{paneLayout: d, styles: styles}
-	lines := []string{lipgloss.Wrap(author.Render(msg.author)+"  "+faint.Render(msg.at.Format("15:04")), d.width, "")}
+	r := formatter{math: math}
+	header := c.nameStyle(msg.author, msg.pane).Render(msg.author) + "  " + faint.Render(msg.at.Format("15:04"))
+	parts := []string{lipgloss.Wrap(header, width, "")}
 	if msg.text != "" {
-		lines = append(lines, r.body(msg.text))
+		parts = append(parts, r.body(msg.text, width))
 	}
 	for _, img := range msg.images {
 		uri := (&url.URL{Scheme: "file", Path: img.path}).String()
-		lines = append(lines, lipgloss.Wrap(ansi.SetHyperlink(uri)+img.name+ansi.ResetHyperlink(), d.width, ""))
+		parts = append(parts, lipgloss.Wrap(ansi.SetHyperlink(uri)+img.name+ansi.ResetHyperlink(), width, ""))
 	}
-	return renderedMessage{strings.Split(strings.Join(lines, "\n"), "\n"), r.pictures}
+	return renderedMessage{strings.Split(strings.Join(parts, "\n"), "\n"), r.pictures}
 }
 
-func (r *formatter) body(body string) string {
+func (r *formatter) body(body string, width int) string {
 	r.source = []byte(strings.ReplaceAll(body, "\t", "    "))
 	if isJSON(r.source) {
-		return ansi.Hardwrap(string(prettyJSON(r.source)), r.width, true)
+		return ansi.Hardwrap(string(prettyJSON(r.source)), width, true)
 	}
-	r.source = addTableDelimiters(r.source)
 	root := markdown.Parser().Parse(text.NewReader(r.source))
-	r.prepare(root, r.width)
-	g := glam.NewRenderer(glam.Options{WordWrap: r.width, PreserveNewLines: true, InlineTableLinks: true, Styles: chatStyle})
-	out := renderer.NewRenderer(renderer.WithNodeRenderers(util.Prioritized(g, 100)))
-	var b bytes.Buffer
-	if err := out.Render(&b, r.source, root); err != nil {
-		r.pictures = nil
-		return ansi.Hardwrap(body, r.width, true)
-	}
-	lines := strings.Split(b.String(), "\n")
-	for i, line := range lines {
-		lines[i] = strings.TrimRight(line, " ")
-	}
-	return strings.Trim(ansi.Hardwrap(strings.Join(lines, "\n"), r.width, true), "\n")
+	return r.children(root, width, "\n\n")
 }
 
-// Glamour consumes ordinary Goldmark nodes. Only room-specific extensions need translating.
-func (r *formatter) segment(value string) text.Segment {
-	start := len(r.source)
-	r.source = append(r.source, value...)
-	return text.NewSegment(start, len(r.source))
+func (r *formatter) children(n ast.Node, width int, sep string) string {
+	var parts []string
+	for child := n.FirstChild(); child != nil; child = child.NextSibling() {
+		parts = append(parts, r.node(child, width))
+	}
+	return strings.Join(parts, sep)
 }
 
-func (r *formatter) prepare(parent ast.Node, width int) {
-	for n := parent.FirstChild(); n != nil; {
-		next := n.NextSibling()
-		var value string
-		switch v := n.(type) {
-		case *ast.Text:
-			raw := string(v.Value(r.source))
-			shown := raw
-			if parent.Kind() == ast.KindCodeSpan {
-				// Glamour decodes entities in code spans. Keep the authored text.
-				shown = strings.ReplaceAll(raw, "&", "&amp;")
-			} else {
-				if strings.Contains(raw, "&#") && strings.ContainsFunc(html.UnescapeString(raw), unicode.IsControl) {
-					shown = html.EscapeString(raw)
-				}
-				if strings.Contains(shown, "@") {
-					shown = mentionRe.ReplaceAllStringFunc(shown, func(s string) string {
-						before, name, _ := strings.Cut(s, "@")
-						if style, ok := r.styles["@"+strings.ToLower(name)]; ok {
-							return before + style.Render("@"+name)
-						}
-						return s
-					})
-				}
-			}
-			if shown != raw {
-				v.Segment = r.segment(shown)
-			}
-		case *ast.RawHTML, *ast.HTMLBlock:
-			value = string(n.Text(r.source))
-		case *pass.PassthroughInline:
-			authored := v.Segment.Value(r.source)
-			// The adjoining parts of the same word wrap with the formula.
-			available := width
-			if prev, ok := v.PreviousSibling().(*ast.Text); ok && !prev.SoftLineBreak() && !prev.HardLineBreak() {
-				word := string(prev.Value(r.source))
-				available -= ansi.StringWidth(word[strings.LastIndexAny(word, " \t\n")+1:])
-			}
-			if after, ok := next.(*ast.Text); ok {
-				word := string(after.Value(r.source))
-				if end := strings.IndexFunc(word, unicode.IsSpace); end >= 0 {
-					word = word[:end]
-				}
-				available -= ansi.StringWidth(word)
-			}
-			value = r.typeset(string(withoutDelimiters(authored, v.Delimiters)), available, true)
-			if value == "" {
-				value = string(authored)
-			}
-		case *pass.PassthroughBlock:
-			value = r.displayEquation(withoutDelimiters(v.Lines().Value(r.source), v.Delimiters), width)
-		case *ast.FencedCodeBlock:
-			switch strings.ToLower(string(v.Language(r.source))) {
-			case "math":
-				value = r.displayEquation(v.Lines().Value(r.source), width)
-			case "json":
-				s := r.segment(string(prettyJSON(v.Lines().Value(r.source))) + "\n")
-				v.Lines().Clear()
-				v.Lines().Append(s)
-			}
-		case *ext.Table:
-			r.prepare(v, 0)
-			value = r.table(v, width)
-		case *ast.ListItem, *ast.Blockquote:
-			r.prepare(n, max(0, width-3))
-		default:
-			r.prepare(n, width)
+func (r *formatter) node(n ast.Node, width int) string {
+	src := r.source
+	switch v := n.(type) {
+	case *ast.Paragraph, *ast.TextBlock:
+		return r.paragraph(n, width)
+	case *ast.Text:
+		value := string(util.UnescapePunctuations(v.Value(src)))
+		if decoded := html.UnescapeString(value); !strings.ContainsFunc(decoded, unicode.IsControl) {
+			value = decoded
 		}
-		if value != "" {
-			var replacement ast.Node = ast.NewTextSegment(r.segment(html.EscapeString(strings.ReplaceAll(value, `\`, `\\`))))
-			if n.Type() == ast.TypeBlock {
-				p := ast.NewParagraph()
-				p.AppendChild(p, replacement)
-				replacement = p
-			}
-			parent.ReplaceChild(parent, n, replacement)
+		if v.SoftLineBreak() || v.HardLineBreak() {
+			value += "\n"
 		}
-		n = next
+		return value
+	case *ast.Heading:
+		return bold.Render(wrapProse(r.children(n, width, ""), width))
+	case *ast.Emphasis:
+		return lipgloss.NewStyle().Italic(v.Level == 1).Bold(v.Level == 2).Render(r.children(n, width, ""))
+	case *ext.Strikethrough:
+		return lipgloss.NewStyle().Strikethrough(true).Render(r.children(n, width, ""))
+	case *ast.CodeSpan:
+		return lipgloss.NewStyle().Foreground(lipgloss.Color("6")).Render(strings.ReplaceAll(string(v.Text(src)), "\n", " "))
+	case *ast.Link:
+		label, destination := r.children(n, width, ""), string(v.Destination)
+		if label != destination {
+			return label + " (" + link(destination, destination) + ")"
+		}
+		return link(label, destination)
+	case *ast.AutoLink:
+		return link(string(v.Label(src)), string(v.URL(src)))
+	case *ast.Image:
+		return string(v.Destination)
+	case *ast.Blockquote:
+		return indentBlock("│ ", "│ ", r.children(n, max(1, width-2), "\n\n"), width)
+	case *ast.List:
+		var items []string
+		for item := v.FirstChild(); item != nil; item = item.NextSibling() {
+			mark := "• "
+			if v.IsOrdered() {
+				mark = fmt.Sprintf("%d. ", v.Start+len(items))
+			}
+			pad := strings.Repeat(" ", ansi.StringWidth(mark))
+			items = append(items, indentBlock(mark, pad, r.children(item, max(1, width-len(pad)), "\n"), width))
+		}
+		return strings.Join(items, "\n")
+	case *ext.TaskCheckBox:
+		if v.IsChecked {
+			return "☑ "
+		}
+		return "☐ "
+	case *ast.ThematicBreak:
+		return strings.Repeat("─", min(3, width))
+	case *ext.Table:
+		return r.table(v, width)
+	case *pass.PassthroughInline:
+		tex := withoutDelimiters(v.Segment.Value(src), v.Delimiters)
+		if cells := r.typeset(string(tex), width, true); cells != "" {
+			return "\u200b" + cells + "\u200b"
+		}
+		return string(v.Segment.Value(src))
+	case *pass.PassthroughBlock:
+		return r.display(withoutDelimiters(v.Lines().Value(src), v.Delimiters), width)
+	case *ast.FencedCodeBlock:
+		body := v.Lines().Value(src)
+		switch strings.ToLower(string(v.Language(src))) {
+		case "math":
+			return r.display(body, width)
+		case "json":
+			body = prettyJSON(body)
+		}
+		return ansi.Hardwrap(strings.TrimSuffix(string(body), "\n"), width, true)
+	case *ast.CodeBlock, *ast.HTMLBlock:
+		return ansi.Hardwrap(strings.TrimSuffix(string(n.Lines().Value(src)), "\n"), width, true)
+	default:
+		return string(n.Text(src))
 	}
 }
 
-func (r *formatter) displayEquation(source []byte, width int) string {
-	s := strings.TrimSpace(string(source))
-	if drawn := r.typeset(s, width, false); drawn != "" {
+// Give the line breaker a break opportunity on each side of a typeset
+// inline. This keeps the cell grid together even against a long identifier.
+func wrapProse(s string, width int) string {
+	return strings.ReplaceAll(lipgloss.Wrap(s, width, "\u200b"), "\u200b", "")
+}
+
+func link(label, dest string) string {
+	return ansi.SetHyperlink(string(util.URLEscape([]byte(dest), true))) + label + ansi.ResetHyperlink()
+}
+
+func indentBlock(first, rest, body string, width int) string {
+	return lipgloss.Wrap(first+strings.ReplaceAll(body, "\n", "\n"+rest), width, "")
+}
+
+func (r *formatter) display(source []byte, width int) string {
+	tex := strings.TrimSpace(string(source))
+	if drawn := r.typeset(tex, width, false); drawn != "" {
 		return drawn
 	}
-	return s
+	return lipgloss.Wrap(tex, width, "")
 }

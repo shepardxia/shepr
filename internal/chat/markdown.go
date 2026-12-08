@@ -3,32 +3,29 @@ package chat
 import (
 	"bytes"
 	"encoding/json"
-	"github.com/charmbracelet/x/ansi"
-	"github.com/yuin/goldmark/extension"
 	"regexp"
 	"strings"
 	"unicode"
 
+	"github.com/charmbracelet/x/ansi"
 	pass "github.com/gohugoio/hugo-goldmark-extensions/passthrough"
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
+	"github.com/yuin/goldmark/extension"
 	"github.com/yuin/goldmark/parser"
 	"github.com/yuin/goldmark/text"
 	"github.com/yuin/goldmark/util"
 )
 
-// Passthrough handles multiline display math and TeX delimiters in Markdown containers.
-// Single-dollar inline math also needs currency-aware opening and closing rules.
-type roomMath struct{}
-
-func (roomMath) Extend(md goldmark.Markdown) {
-	pass.New(pass.Config{
+var markdown = goldmark.New(
+	goldmark.WithExtensions(extension.GFM, pass.New(pass.Config{
 		InlineDelimiters: []pass.Delimiters{{Open: `\(`, Close: `\)`}},
 		BlockDelimiters:  []pass.Delimiters{{Open: "$$", Close: "$$"}, {Open: `\[`, Close: `\]`}},
-	}).Extend(md)
-	md.Parser().AddOptions(parser.WithInlineParsers(util.Prioritized(dollarParser{}, 500)))
-}
+	})),
+	goldmark.WithParserOptions(parser.WithInlineParsers(util.Prioritized(dollarParser{}, 500))),
+)
 
+// Dollar math may start with a digit, but cannot close immediately before one.
 type dollarParser struct{}
 
 func (dollarParser) Trigger() []byte { return []byte{'$'} }
@@ -61,8 +58,6 @@ func withoutDelimiters(source []byte, delimiters *pass.Delimiters) []byte {
 	source = bytes.TrimSpace(source)
 	return bytes.TrimSuffix(bytes.TrimPrefix(source, []byte(delimiters.Open)), []byte(delimiters.Close))
 }
-
-var markdown = goldmark.New(goldmark.WithExtensions(extension.GFM, roomMath{}))
 
 const mentionStart = `(?i)(?:^|[\s,;:!?("'\[\{])@`
 const handle = `[a-z][a-z0-9_-]*`

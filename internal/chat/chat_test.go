@@ -174,10 +174,10 @@ func TestKickDuringDelivery(t *testing.T) {
 func TestInputAndMessageLayout(t *testing.T) {
 	m := newModel(newChat("w1:t1", "w1:p9"))
 	text := "I’m adding the shared infobar contract now; I’ll expose its native view and a layout call."
-	screenEvent(m, message{author: "wren", text: text})
+	m.Update(message{author: "wren", text: text})
 	for _, width := range []int{40, 24, 60} {
-		screenEvent(m, tea.WindowSizeMsg{Width: width, Height: 12})
-		words := strings.Fields(ansi.Strip(m.history.GetContent()))
+		m.Update(tea.WindowSizeMsg{Width: width, Height: 12})
+		words := strings.Fields(ansi.Strip(m.history.page))
 		if len(words) < 2 || strings.Join(words[2:], " ") != text {
 			t.Fatalf("clipped at width %d: %v", width, words)
 		}
@@ -187,7 +187,7 @@ func TestInputAndMessageLayout(t *testing.T) {
 		tea.KeyPressMsg{Code: tea.KeyEnter},
 		tea.WindowSizeMsg{Width: 30, Height: 8},
 	} {
-		screenEvent(m, event)
+		m.Update(event)
 		lines := strings.Split(ansi.Strip(m.View().Content), "\n")
 		if len(lines) > m.height {
 			t.Fatal("input exceeds pane height")

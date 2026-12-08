@@ -9,7 +9,6 @@ import (
 	"unicode"
 
 	"charm.land/bubbles/v2/textarea"
-	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/colorprofile"
@@ -120,7 +119,7 @@ func newModel(c *chat) *model {
 	in.SetStyles(styles)
 	in.SetVirtualCursor(false)
 	in.Focus()
-	return &model{c: c, input: in, history: history{Model: viewport.New()}}
+	return &model{c: c, input: in}
 }
 
 func (m *model) Init() tea.Cmd {
@@ -152,12 +151,14 @@ func (m *model) handle(msg tea.Msg) tea.Cmd {
 			m.math.ink = color.NRGBAModel.Convert(msg.Color).(color.NRGBA)
 		}
 		return nil
-	case layoutBatch:
-		return m.install(msg)
 	case tea.MouseWheelMsg:
-		var cmd tea.Cmd
-		m.history.Model, cmd = m.history.Model.Update(msg)
-		return cmd
+		switch msg.Button {
+		case tea.MouseWheelUp:
+			m.history.scroll = -3
+		case tea.MouseWheelDown:
+			m.history.scroll = 3
+		}
+		return nil
 	case message:
 		if err := m.c.receive(msg); err != nil {
 			m.c.note(err.Error())
@@ -200,10 +201,12 @@ func (m *model) handle(msg tea.Msg) tea.Cmd {
 			m.loading.sendWhenReady = false
 		}
 		switch msg.String() {
-		case "pgup", "pgdown":
-			var cmd tea.Cmd
-			m.history.Model, cmd = m.history.Model.Update(msg)
-			return cmd
+		case "pgup":
+			m.history.scroll = -m.history.height
+			return nil
+		case "pgdown":
+			m.history.scroll = m.history.height
+			return nil
 		case "ctrl+v":
 			return m.loadImage("")
 		case "ctrl+c", "ctrl+d":
@@ -345,14 +348,14 @@ func (m *model) View() tea.View {
 	if m.height > 1 {
 		content = top + "\n" + input
 	}
-	if m.history.Height() > 0 {
-		content = m.history.View() + "\n" + content
+	if m.history.height > 0 {
+		content = m.history.page + "\n" + content
 	}
 	v.Content = content
 	v.Cursor = m.input.Cursor()
 	if v.Cursor != nil {
 		if m.height > 1 {
-			v.Cursor.Position.Y += m.history.Height() + 1
+			v.Cursor.Position.Y += m.history.height + 1
 		}
 		if v.Cursor.Position.X >= m.width {
 			v.Cursor = nil

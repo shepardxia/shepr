@@ -11,18 +11,16 @@ import (
 const resultsTable = "Run | hit | log-score | solved in 16 | AUROC with Other | named only\nv35_mech | .362 | −4.75 | .796 | .504 | .697\nv35 | .371 | −4.77 | .821 | .516 | .708\nv35_jev | .381 | −4.66 | .818 | .668 | .706"
 
 func renderRecord(c *chat, index, width int, math ...paneMath) renderedMessage {
-	msg := c.transcript[index]
-	d := paneLayout{width: width, dir: c.dir}
+	var metrics paneMath
 	if len(math) > 0 {
-		d.math = math[0]
+		metrics = math[0]
 	}
-	return d.render(msg, c.styles())
+	return c.render(c.transcript[index], width, metrics)
 }
 
 func rendered(t *testing.T, s string, width int) string {
 	t.Helper()
-	r := formatter{paneLayout: paneLayout{width: width}}
-	return ansi.Strip(r.body(plainText(s)))
+	return ansi.Strip(new(formatter).body(plainText(s), width))
 }
 
 func TestTableLayout(t *testing.T) {
@@ -91,7 +89,7 @@ func TestProseUsesPaneWidth(t *testing.T) {
 func TestMathInLooseTable(t *testing.T) {
 	source := "Model | Score\nA | $x^2$\nB | \\(y^3\\)\nAfter"
 	got := rendered(t, source, 40)
-	if strings.Contains(got, "|") || !strings.Contains(got, "─") || !strings.Contains(got, "x²") || !strings.Contains(got, "y³") || !strings.HasSuffix(got, "After") {
+	if strings.Contains(got, "|") || !strings.Contains(got, "─") || !strings.Contains(got, "$x^2$") || !strings.Contains(got, `\(y^3\)`) || !strings.HasSuffix(got, "After") {
 		t.Fatalf("lost table, math or following prose:\n%s", got)
 	}
 }
@@ -106,7 +104,7 @@ func TestNarrowPaneResize(t *testing.T) {
 	m.input.SetValue(strings.Repeat("長い👩🏽‍💻 hello\n", 12))
 	for _, width := range []int{74, 35, 9, 4, 3, 2, 1, 60} {
 		for _, height := range []int{7, 2, 1} {
-			screenEvent(m, tea.WindowSizeMsg{Width: width, Height: height})
+			m.Update(tea.WindowSizeMsg{Width: width, Height: height})
 			if h := strings.Count(m.View().Content, "\n") + 1; h > height {
 				t.Errorf("input height %d at %dx%d", h, width, height)
 			}
@@ -115,6 +113,22 @@ func TestNarrowPaneResize(t *testing.T) {
 					t.Fatalf("frame exceeds %dx%d: %q", width, height, line)
 				}
 			}
+		}
+	}
+}
+
+func TestLiteralPipesAndNarrowGlyphs(t *testing.T) {
+	for _, s := range []string{"`a | b`\n`c | d`", "value \\| type\na \\| b", "$$\na | b \\\\\nc | d\n$$"} {
+		if got := rendered(t, s, 40); strings.Contains(got, "┼") {
+			t.Fatalf("treated literal pipes as column boundaries: %q", got)
+		}
+	}
+	m := newModel(newChat("room", "chat"))
+	m.c.record(message{author: "猫", text: "世界👩🏽‍💻\n\n- 漢"})
+	m.Update(tea.WindowSizeMsg{Width: 1, Height: 30})
+	for line := range strings.SplitSeq(ansi.Strip(m.View().Content), "\n") {
+		if ansi.StringWidth(line) > 1 {
+			t.Fatalf("one-column frame contains %q", line)
 		}
 	}
 }

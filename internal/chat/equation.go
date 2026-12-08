@@ -1,19 +1,13 @@
 package chat
 
 import (
-	"crypto/sha256"
 	"fmt"
 	"image/color"
 	"math"
 	"math/rand/v2"
-	"net/url"
-	"os"
-	"path/filepath"
-	"regexp"
 	"strings"
 	"sync/atomic"
 
-	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/ansi/kitty"
 	"github.com/xo/okage"
@@ -36,37 +30,8 @@ type paneMath struct {
 	ink          color.NRGBA
 }
 
-// Variables, function references and integer powers can share the terminal's
-// text baseline exactly. Anything with TeX layout goes to MathJax as a whole.
-var mathWord = regexp.MustCompile(`^[\pL\pN]+(?:\([\pL\pN,]+\)|\[[\pL\pN,]+\])?$`)
-var integerPower = regexp.MustCompile(`^([\pL\pN]+)\^(?:([0-9])|\{(-?[0-9]+)\})$`)
-
-func nativeMath(s string) string {
-	if mathWord.MatchString(s) {
-		return s
-	}
-	if m := integerPower.FindStringSubmatch(s); m != nil {
-		digits := [...]rune{'⁰', '¹', '²', '³', '⁴', '⁵', '⁶', '⁷', '⁸', '⁹'}
-		return m[1] + strings.Map(func(r rune) rune {
-			if r == '-' {
-				return '⁻'
-			}
-			return digits[r-'0']
-		}, m[2]+m[3])
-	}
-	return ""
-}
-
 func (r *formatter) typeset(formula string, width int, inline bool) string {
-	if len(formula) > 16<<10 {
-		return ""
-	}
-	if inline {
-		if word := nativeMath(formula); word != "" {
-			return word
-		}
-	}
-	if (!r.math.graphics || width <= 0) && (inline || r.dir == "") {
+	if !r.math.graphics || width <= 0 || len(formula) > 16<<10 {
 		return ""
 	}
 	cw, ch := r.math.cellW, r.math.cellH
@@ -74,32 +39,20 @@ func (r *formatter) typeset(formula string, width int, inline bool) string {
 		cw, ch = 10, 20
 	}
 	em := min(float64(cw)/0.6, float64(ch)*0.75)
-	eq, ok := layoutEquation(formula, em, inline)
-	if !ok {
+	ink := r.math.ink
+	if ink.A == 0 {
+		ink = color.NRGBA{R: 220, G: 220, B: 220, A: 255}
+	}
+	tree, descent := layoutEquation(formula, em, inline, ink)
+	if tree == nil {
 		return ""
 	}
-	if r.math.graphics && width > 0 {
-		ink := r.math.ink
-		if ink.A == 0 {
-			ink = color.NRGBA{R: 220, G: 220, B: 220, A: 255}
-		}
-		if tree := eq.drawing(ink); tree != nil {
-			if cells := r.place(eq, tree, width, cw, ch, inline); cells != "" {
-				return cells
-			}
-		}
-	}
-	if !inline && r.dir != "" {
-		if link := eq.link(r.dir, width); link != "" {
-			return lipgloss.Wrap(formula, width, "") + "\n" + link
-		}
-	}
-	return ""
+	return r.place(tree, descent, width, cw, ch, inline)
 }
 
 // Draw in terminal pixels directly from the vector geometry. Ink and advance
 // can differ (for example an italic overhang). Keep both inside the placement.
-func (r *formatter) place(eq equation, tree *svg.Tree, width, cw, ch int, inline bool) string {
+func (r *formatter) place(tree *svg.Tree, descent float64, width, cw, ch int, inline bool) string {
 	w, h := float64(tree.Size().Width()), float64(tree.Size().Height())
 	ink, ok := tree.Root().AbsStrokeBoundingBox()
 	if !ok {
@@ -117,7 +70,7 @@ func (r *formatter) place(eq equation, tree *svg.Tree, width, cw, ch int, inline
 		}
 		// Prefer the prose baseline. A deep subscript or a high accent
 		// can use the row's remaining leading without clipping or scaling.
-		y = min(max(math.Round(0.78*rowHeight)-(h-eq.descent), -top), rowHeight-bottom)
+		y = min(max(math.Round(0.78*rowHeight)-(h-descent), -top), rowHeight-bottom)
 		cols = int(max(math.Round(w/float64(cw)), math.Ceil((right-left)/float64(cw))))
 		advance := float64(cols * cw)
 		x = min(max((advance-w)/2, -left), advance-right)
@@ -167,21 +120,4 @@ func (r *formatter) place(eq equation, tree *svg.Tree, width, cw, ch int, inline
 		grid.WriteString("\x1b[39m")
 	}
 	return grid.String()
-}
-
-func (eq equation) link(dir string, width int) string {
-	// Export the parsed paths, also used for drawing in the pane.
-	tree := eq.drawing(color.NRGBA{A: 255})
-	if tree == nil {
-		return ""
-	}
-	data := tree.ToString()
-	path := filepath.Join(dir, fmt.Sprintf("equation-%x.svg", sha256.Sum256([]byte(data))))
-	if _, err := os.Stat(path); err != nil {
-		if !os.IsNotExist(err) || os.WriteFile(path, []byte(data), 0600) != nil {
-			return ""
-		}
-	}
-	uri := (&url.URL{Scheme: "file", Path: path}).String()
-	return lipgloss.Wrap(ansi.SetHyperlink(uri)+"Open typeset equation"+ansi.ResetHyperlink(), width, "")
 }
