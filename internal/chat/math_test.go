@@ -228,6 +228,25 @@ func TestInlineEquationWrapping(t *testing.T) {
 	}
 }
 
+func TestRoomMathWithNestedSubscripts(t *testing.T) {
+	const source = `Keep $\rho_i\in X$ and $\beta_i\in E\cup X$. Put the entity domain on **$B_\beta$**.
+For a variable, \(D(B_\beta)\) is its allowed set.
+The query branch stays $\texttt{(}\,\rho_i\,\beta_i\,B_{\beta_i}\,\texttt{)}$. Only its $B_{\beta_i}$ has an entity domain.`
+	for _, cell := range []image.Point{{X: 8, Y: 16}, {X: 10, Y: 20}, {X: 12, Y: 27}} {
+		c := newRoom()
+		c.math = paneMath{graphics: true, cellW: cell.X, cellH: cell.Y}
+		if err := c.receive(message{author: "atlas", text: source}); err != nil {
+			t.Fatal(err)
+		}
+		for _, width := range []int{40, 92} {
+			got := c.layout(c.transcript[0]).render(width)
+			if strings.Count(got, "a=T") != 6 || strings.ContainsAny(ansi.Strip(got), `\$`) {
+				t.Errorf("cell %v, width %d: one or more inline expressions fell back to source", cell, width)
+			}
+		}
+	}
+}
+
 func TestMathDelivery(t *testing.T) {
 	const source = `@rook check $x^2 + \text{@pauley}$`
 	c := newRoom()

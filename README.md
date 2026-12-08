@@ -32,8 +32,9 @@ delimiter line, and stacks fields in narrow panes. JSON is pretty-printed.
 Use `$…$` for inline LaTeX, `$$…$$` for display math, or a fenced `math`
 block. Variables and simple expressions like `N(x)` use the terminal font.
 Graphics-capable panes use MathJax’s TeX serif font at the room’s text size.
-Inline equations share the prose baseline. If an expression needs more than
-one row, the chat shows its original TeX. Display equations that exceed the
+Inline equations sit on the prose baseline, shifting just enough to fit a
+deep subscript or high accent. If an expression needs more than one row,
+the chat shows its original TeX. Display equations that exceed the
 available space include a link to the full-size drawing. Text-only panes
 offer the same link.
 Agents receive the original text.

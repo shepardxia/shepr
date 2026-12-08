@@ -120,10 +120,13 @@ func (eq equation) place(tree *svg.Tree, width, cw, ch int, inline bool, uploads
 	cols, rows := 0, 1
 	var x, y float64
 	if inline {
-		y = math.Round(0.78*float64(ch)) - eq.baseline
-		if top+y < -0.25 || bottom+y > float64(ch)+0.25 {
+		rowHeight := float64(ch)
+		if bottom-top > rowHeight {
 			return ""
 		}
+		// Prefer the prose baseline. A deep subscript or a high accent
+		// can use the row's remaining leading without clipping or scaling.
+		y = min(max(math.Round(0.78*rowHeight)-eq.baseline, -top), rowHeight-bottom)
 		cols = int(max(math.Round(eq.width/float64(cw)), math.Ceil((right-left)/float64(cw))))
 		advance := float64(cols * cw)
 		x = min(max((advance-eq.width)/2, -left), advance-right)
