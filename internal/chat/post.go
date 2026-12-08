@@ -25,13 +25,6 @@ type post struct {
 
 const postTimeout = 5 * time.Second
 
-func (p post) timeout() time.Duration {
-	if len(p.Images) > 0 {
-		return time.Minute
-	}
-	return postTimeout
-}
-
 type postReply struct {
 	Member         bool   `json:"member"`
 	SupportsImages bool   `json:"supports_images,omitempty"`
@@ -128,7 +121,7 @@ func exchangePost(addr string, p post) (postReply, error) {
 		return reply, err
 	}
 	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(p.timeout()))
+	_ = conn.SetDeadline(time.Now().Add(postTimeout))
 	if err := json.NewEncoder(conn).Encode(p); err != nil {
 		return reply, err
 	}
@@ -179,7 +172,6 @@ func readPost(conn net.Conn, send func(tea.Msg), done <-chan struct{}) {
 		result.Error = err.Error()
 		return
 	}
-	_ = conn.SetDeadline(time.Now().Add(p.timeout()))
 	msg, err := p.message()
 	if err != nil {
 		result.Error = err.Error()

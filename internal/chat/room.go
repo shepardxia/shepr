@@ -30,7 +30,6 @@ type agent struct {
 	localReplies bool
 }
 
-type pollMsg struct{}
 type rosterMsg struct {
 	agents []herdr.Agent
 	err    error
@@ -118,17 +117,16 @@ func (c *chat) add(arg string) tea.Cmd {
 	}
 }
 
-func (c *chat) kick(name string) tea.Cmd {
+func (c *chat) kick(name string) {
 	for _, a := range c.agents {
 		if a.member && a.info.Handle() == name {
 			a.member, a.membership = false, excluded
 			a.replacePending(fmt.Sprintf(leaveText, human, c.self))
 			c.note(name + " left the room")
-			return nil
+			return
 		}
 	}
 	c.note("no one in the room goes by " + name)
-	return nil
 }
 
 // spawn starts an agent of kind in a new pane beside the largest pane of the

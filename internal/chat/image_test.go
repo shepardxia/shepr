@@ -6,6 +6,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -126,7 +127,8 @@ func TestImagePostSocket(t *testing.T) {
 	if len(c.transcript) != 1 || len(c.transcript[0].images) != 1 || len(c.agents["w1:p3"].pending) != 1 {
 		t.Fatal("image-only post handled like a membership probe")
 	}
-	if got := ansi.Strip(strings.Join(renderRecord(c, 0, 500).lines, "\n")); !strings.HasSuffix(got, "\n"+path) {
+	block := c.render(c.transcript[0], 500, paneMath{}, io.Discard)
+	if got := ansi.Strip(strings.Join(block.lines, "\n")); !strings.HasSuffix(got, "\n"+path) {
 		t.Fatalf("transcript lost the agent's original path: %q", got)
 	}
 	p.Images = append(p.Images, "relative.png")

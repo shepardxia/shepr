@@ -174,7 +174,8 @@ func TestKickDuringDelivery(t *testing.T) {
 func TestInputAndMessageLayout(t *testing.T) {
 	m := newModel(newChat("w1:t1", "w1:p9"))
 	text := "I’m adding the shared infobar contract now; I’ll expose its native view and a layout call."
-	m.Update(message{author: "wren", text: text})
+	m.Update(tea.PasteMsg{Content: text})
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	for _, width := range []int{40, 24, 60} {
 		m.Update(tea.WindowSizeMsg{Width: width, Height: 12})
 		words := strings.Fields(ansi.Strip(m.history.page))
@@ -209,5 +210,31 @@ func TestInputAndMessageLayout(t *testing.T) {
 	m.submit()
 	if m.input.Value() != draft {
 		t.Fatal("rejected message erased the draft")
+	}
+}
+
+func TestCompleteAndSubmit(t *testing.T) {
+	m := newModel(newRoom())
+	for _, tc := range []struct{ typed, want string }{
+		{"@ro", "@rook "},
+		{"@rook,@pa", "@rook,@pauley "},
+		{"/ki", "/kick "},
+		{"/kick ro", "/kick rook "},
+		{"/he", "/help "},
+	} {
+		m.input.SetValue(tc.typed)
+		m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
+		if m.input.Value() != tc.want {
+			t.Fatalf("Tab on %q gave %q", tc.typed, m.input.Value())
+		}
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if m.input.Value() != "" || len(m.c.transcript) != 1 || !strings.Contains(m.c.transcript[0].text, addUsage) {
+		t.Fatal("completed /help did not open room help")
+	}
+	m.input.SetValue("/kick")
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if m.input.Value() != "/kick" || !strings.Contains(m.c.transcript[1].text, kickUsage) {
+		t.Fatal("incomplete command lost its draft or usage")
 	}
 }

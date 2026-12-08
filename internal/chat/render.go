@@ -3,6 +3,7 @@ package chat
 import (
 	"fmt"
 	"html"
+	"io"
 	"net/url"
 	"strings"
 	"unicode"
@@ -18,36 +19,33 @@ import (
 
 var bold = lipgloss.NewStyle().Bold(true)
 
-type picture struct {
-	id     int
-	upload string
-}
 type renderedMessage struct {
 	lines    []string
-	pictures []picture
+	imageIDs []int
 }
 
 type formatter struct {
 	math     paneMath
 	source   []byte
-	pictures []picture
+	graphics io.Writer
+	imageIDs []int
 }
 
-func (c *chat) render(msg message, width int, math paneMath) renderedMessage {
+func (c *chat) render(msg message, width int, math paneMath, graphics io.Writer) renderedMessage {
 	if msg.audience == noteAudience {
 		return renderedMessage{lines: strings.Split(faint.Render(lipgloss.Wrap(msg.text, width, "")), "\n")}
 	}
-	r := formatter{math: math}
+	r := formatter{math: math, graphics: graphics}
 	header := c.nameStyle(msg.author, msg.pane).Render(msg.author) + "  " + faint.Render(msg.at.Format("15:04"))
-	parts := []string{lipgloss.Wrap(header, width, "")}
+	lines := strings.Split(lipgloss.Wrap(header, width, ""), "\n")
 	if msg.text != "" {
-		parts = append(parts, r.body(msg.text, width))
+		lines = append(lines, strings.Split(r.body(msg.text, width), "\n")...)
 	}
 	for _, img := range msg.images {
 		uri := (&url.URL{Scheme: "file", Path: img.path}).String()
-		parts = append(parts, lipgloss.Wrap(ansi.SetHyperlink(uri)+img.name+ansi.ResetHyperlink(), width, ""))
+		lines = append(lines, strings.Split(lipgloss.Wrap(ansi.SetHyperlink(uri)+img.name+ansi.ResetHyperlink(), width, ""), "\n")...)
 	}
-	return renderedMessage{strings.Split(strings.Join(parts, "\n"), "\n"), r.pictures}
+	return renderedMessage{lines, r.imageIDs}
 }
 
 func (r *formatter) body(body string, width int) string {
@@ -100,7 +98,7 @@ func (r *formatter) node(n ast.Node, width int) string {
 	case *ast.Image:
 		return string(v.Destination)
 	case *ast.Blockquote:
-		return indentBlock("│ ", "│ ", r.children(n, max(1, width-2), "\n\n"), width)
+		return r.indented(n, width, "│ ", "│ ", "\n\n")
 	case *ast.List:
 		var items []string
 		for item := v.FirstChild(); item != nil; item = item.NextSibling() {
@@ -109,7 +107,7 @@ func (r *formatter) node(n ast.Node, width int) string {
 				mark = fmt.Sprintf("%d. ", v.Start+len(items))
 			}
 			pad := strings.Repeat(" ", ansi.StringWidth(mark))
-			items = append(items, indentBlock(mark, pad, r.children(item, max(1, width-len(pad)), "\n"), width))
+			items = append(items, r.indented(item, width, mark, pad, "\n"))
 		}
 		return strings.Join(items, "\n")
 	case *ext.TaskCheckBox:
@@ -155,8 +153,15 @@ func link(label, dest string) string {
 	return ansi.SetHyperlink(string(util.URLEscape([]byte(dest), true))) + label + ansi.ResetHyperlink()
 }
 
-func indentBlock(first, rest, body string, width int) string {
-	return lipgloss.Wrap(first+strings.ReplaceAll(body, "\n", "\n"+rest), width, "")
+// Reserve the margin before laying out children. Each child wraps at its
+// available width, including nested lists, tables and display equations.
+func (r *formatter) indented(n ast.Node, width int, first, rest, sep string) string {
+	margin := ansi.StringWidth(first)
+	if margin >= width {
+		return r.children(n, width, sep)
+	}
+	body := r.children(n, width-margin, sep)
+	return first + strings.ReplaceAll(body, "\n", "\n"+rest)
 }
 
 func (r *formatter) display(source []byte, width int) string {

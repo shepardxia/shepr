@@ -18,45 +18,21 @@ import (
 	"github.com/shepardxia/shepr/internal/herdr"
 )
 
-// command is a slash command typed in the input box.
-type command struct {
-	name, args, help string
-	run              func(m *model, arg string) tea.Cmd // runs on the UI loop; returns any I/O work
-	complete         func(c *chat) []string             // what arg can be
-}
+const addUsage = "/add <kind|name>"
+const kickUsage = "/kick <name>"
 
-var commands []command
+const roomHelp = addUsage + `     start an agent here or bring a live agent into the room
+` + kickUsage + `         remove an agent from the room and keep it running
+/help                list commands and keys
+@one @two            send to each named member once
+ctrl+v               paste an image or text from the clipboard
+ctrl+c               clear the draft or quit an empty draft
+tab                  complete a name or command
+up / down            move through input or recall sent messages at its ends
+wheel / pgup / pgdn  scroll the chat
+shift+enter          new line (also alt+enter or ctrl+j)
+//text               send text that starts with /`
 
-func init() {
-	commands = []command{
-		{"add", "<kind|name>", "start an agent of a kind here, or bring in a live one by name", (*model).add, (*chat).addable},
-		{"kick", "<name>", "take an agent out of the room; it keeps running", func(m *model, arg string) tea.Cmd { return m.c.kick(arg) }, (*chat).memberNames},
-		{"help", "", "list commands and keys", func(m *model, _ string) tea.Cmd { m.c.note(helpText()); return nil }, nil},
-	}
-}
-
-func helpText() string {
-	rows := [][2]string{}
-	for _, cmd := range commands {
-		rows = append(rows, [2]string{"/" + strings.TrimSpace(cmd.name+" "+cmd.args), cmd.help})
-	}
-	rows = append(rows,
-		[2]string{"@one @two", "send to each named member once"},
-		[2]string{"ctrl+v", "paste an image or text from the clipboard"},
-		[2]string{"ctrl+c", "clear text and attachments or quit an empty draft"},
-		[2]string{"tab", "complete a name or command"},
-		[2]string{"up / down", "move through input; recall sent messages at its first / last line"},
-		[2]string{"wheel / pgup / pgdn", "scroll the chat"},
-		[2]string{"shift+enter", "new line (also alt+enter or ctrl+j)"},
-		[2]string{"//text", "send text that starts with /"})
-	lines := make([]string, len(rows))
-	for i, r := range rows {
-		lines[i] = fmt.Sprintf("%-20s %s", r[0], r[1])
-	}
-	return strings.Join(lines, "\n")
-}
-
-// memberNames is the members' names.
 func (c *chat) memberNames() []string {
 	var out []string
 	for _, a := range c.members() {
@@ -159,21 +135,14 @@ func (m *model) handle(msg tea.Msg) tea.Cmd {
 			m.history.scroll = 3
 		}
 		return nil
-	case message:
-		if err := m.c.receive(msg); err != nil {
-			m.c.note(err.Error())
-		}
-		return nil
 	case postMsg:
 		msg.reply <- m.c.acceptPost(msg.message)
 		return nil
-	case pollMsg:
-		return pollRoster
 	case rosterMsg:
 		if msg.err == nil {
 			m.c.syncRoster(msg.agents)
 		}
-		return tea.Tick(pollGap, func(time.Time) tea.Msg { return pollMsg{} })
+		return tea.Tick(pollGap, func(time.Time) tea.Msg { return pollRoster() })
 	case deliveredMsg:
 		m.c.delivered(msg)
 		return nil
@@ -221,11 +190,9 @@ func (m *model) handle(msg tea.Msg) tea.Cmd {
 		case "enter":
 			return m.submit()
 		case "tab":
-			if c, ok := m.completion(); ok {
-				if len(c.options) > 0 {
-					option := []rune(c.options[0])
-					suffix := option[len([]rune(c.typed)):]
-					m.input.InsertString(string(suffix) + " ")
+			if suffix, hint := m.completion(); hint != "" {
+				if suffix != "" {
+					m.input.InsertString(suffix)
 				}
 				return nil
 			}
@@ -290,24 +257,31 @@ func (m *model) submit() tea.Cmd {
 		}
 		return nil
 	}
-	text = trimmed
-	name, arg, _ := strings.Cut(text[1:], " ")
+	name, arg, _ := strings.Cut(trimmed, " ")
 	arg = strings.TrimSpace(arg)
-	for _, cmd := range commands {
-		if cmd.name != name {
-			continue
-		}
-		if cmd.args != "" && arg == "" {
-			m.c.note("usage: /" + cmd.name + " " + cmd.args)
+	var cmd tea.Cmd
+	switch name {
+	case "/add":
+		if arg == "" {
+			m.c.note("usage: " + addUsage)
 			return nil
 		}
-		m.remember(text)
-		m.input.Reset()
-		work := cmd.run(m, arg)
-		return work
+		cmd = m.add(arg)
+	case "/kick":
+		if arg == "" {
+			m.c.note("usage: " + kickUsage)
+			return nil
+		}
+		m.c.kick(arg)
+	case "/help":
+		m.c.note(roomHelp)
+	default:
+		m.c.note("no command " + name + "; /help lists them")
+		return nil
 	}
-	m.c.note("no command /" + name + "; /help lists them")
-	return nil
+	m.remember(trimmed)
+	m.input.Reset()
+	return cmd
 }
 
 func (m *model) remember(text string) {
@@ -324,11 +298,13 @@ func (m *model) View() tea.View {
 	if m.width < 1 || m.height < 1 {
 		return v
 	}
-	top := m.statusLine()
-	if c, ok := m.completion(); ok {
-		top = suggestLine(c)
-	} else if m.pending != "" {
-		top = faint.Render(m.pending)
+	_, top := m.completion()
+	if top == "" {
+		if m.pending != "" {
+			top = faint.Render(m.pending)
+		} else {
+			top = m.statusLine()
+		}
 	}
 	if len(m.images) > 0 || m.loading != nil {
 		var names []string
@@ -364,77 +340,52 @@ func (m *model) View() tea.View {
 	return v
 }
 
-// completion is what the word at the cursor could become: a member after @, a
-// command at the start of the box, or a command's argument after it.
-type completion struct {
-	typed   string // the part of the word that options extend
-	options []string
-	blurb   map[string]string // shown beside an option
-}
-
-func (m *model) completion() (completion, bool) {
-	lines := strings.Split(m.input.Value(), "\n")
-	line := []rune(lines[m.input.Line()])
+// Tab inserts the suffix of the first match. The status line shows the same choices.
+func (m *model) completion() (suffix, hint string) {
+	line := []rune(strings.Split(m.input.Value(), "\n")[m.input.Line()])
 	col := min(m.input.Column(), len(line))
 	if col < len(line) && !unicode.IsSpace(line[col]) {
-		return completion{}, false
+		return "", ""
 	}
 	start := col
 	for start > 0 && !unicode.IsSpace(line[start-1]) {
 		start--
 	}
 	word := string(line[start:col])
-	if mention := mentionAtCursor.FindStringSubmatch(word); mention != nil {
-		return complete(mention[1], m.c.memberNames(), nil), true
+	head := strings.TrimSpace(string(line[:start]))
+	var options []string
+	switch mention := mentionAtCursor.FindStringSubmatch(word); {
+	case mention != nil:
+		word, options = mention[1], m.c.memberNames()
+	case m.input.Line() != 0:
+		return "", ""
+	case head == "" && isCommand(word):
+		options = []string{addUsage, kickUsage, "/help"}
+	case head == "/add":
+		options = m.c.addable()
+	case head == "/kick":
+		options = m.c.memberNames()
+	default:
+		return "", ""
 	}
-	head := strings.Fields(string(line[:start]))
-	switch {
-	case m.input.Line() == 0 && len(head) == 0 && strings.HasPrefix(word, "/") && !strings.HasPrefix(word, "//"):
-		var names []string
-		blurb := map[string]string{}
-		for _, cmd := range commands {
-			names = append(names, cmd.name)
-			blurb[cmd.name] = cmd.args
-		}
-		return complete(word[1:], names, blurb), true
-	case m.input.Line() == 0 && len(head) == 1:
-		for _, cmd := range commands {
-			if head[0] == "/"+cmd.name && cmd.complete != nil {
-				return complete(word, cmd.complete(m.c), nil), true
-			}
-		}
-	}
-	return completion{}, false
-}
 
-func complete(typed string, all []string, blurb map[string]string) completion {
-	c := completion{typed: typed, blurb: blurb}
-	for _, s := range all {
-		if strings.HasPrefix(strings.ToLower(s), strings.ToLower(typed)) {
-			c.options = append(c.options, s)
+	var matches []string
+	for _, label := range options {
+		name, _, _ := strings.Cut(label, " ")
+		if !strings.HasPrefix(strings.ToLower(name), strings.ToLower(word)) {
+			continue
+		}
+		if len(matches) == 0 {
+			suffix = string([]rune(name)[len([]rune(word)):]) + " "
+			matches = append(matches, bold.Render(label)+faint.Render(" ⇥"))
+		} else {
+			matches = append(matches, faint.Render(label))
 		}
 	}
-	return c
-}
-
-// suggestLine shows what the word at the cursor could become, the one Tab
-// picks first.
-func suggestLine(c completion) string {
-	if len(c.options) == 0 {
-		return faint.Render("no match")
+	if len(matches) == 0 {
+		return "", faint.Render("no match")
 	}
-	parts := make([]string, len(c.options))
-	for i, o := range c.options {
-		blurb := ""
-		if b := c.blurb[o]; b != "" {
-			blurb = " " + b
-		}
-		parts[i] = faint.Render(o + blurb)
-		if i == 0 {
-			parts[i] = lipgloss.NewStyle().Bold(true).Render(o) + faint.Render(blurb+" ⇥")
-		}
-	}
-	return strings.Join(parts, "  ")
+	return suffix, strings.Join(matches, "  ")
 }
 
 var faint = lipgloss.NewStyle().Faint(true)

@@ -101,11 +101,10 @@ func (r *formatter) place(tree *svg.Tree, descent float64, width, cw, ch int, in
 		Action: kitty.TransmitAndPut, Format: kitty.PNG, Transmission: kitty.Direct,
 		ID: id, Columns: cols, Rows: rows, VirtualPlacement: true, Chunk: true, Quiet: 2,
 	}
-	var upload strings.Builder
-	if err := kitty.EncodeGraphics(&upload, canvas.AsRGBA(), &placement); err != nil {
+	if err := kitty.EncodeGraphics(r.graphics, canvas.AsRGBA(), &placement); err != nil {
 		return ""
 	}
-	r.pictures = append(r.pictures, picture{id, upload.String()})
+	r.imageIDs = append(r.imageIDs, id)
 	var grid strings.Builder
 	for y := 0; y < rows; y++ {
 		if y > 0 {

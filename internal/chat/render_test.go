@@ -10,14 +10,6 @@ import (
 
 const resultsTable = "Run | hit | log-score | solved in 16 | AUROC with Other | named only\nv35_mech | .362 | −4.75 | .796 | .504 | .697\nv35 | .371 | −4.77 | .821 | .516 | .708\nv35_jev | .381 | −4.66 | .818 | .668 | .706"
 
-func renderRecord(c *chat, index, width int, math ...paneMath) renderedMessage {
-	var metrics paneMath
-	if len(math) > 0 {
-		metrics = math[0]
-	}
-	return c.render(c.transcript[index], width, metrics)
-}
-
 func rendered(t *testing.T, s string, width int) string {
 	t.Helper()
 	return ansi.Strip(new(formatter).body(plainText(s), width))
@@ -129,6 +121,22 @@ func TestLiteralPipesAndNarrowGlyphs(t *testing.T) {
 	for line := range strings.SplitSeq(ansi.Strip(m.View().Content), "\n") {
 		if ansi.StringWidth(line) > 1 {
 			t.Fatalf("one-column frame contains %q", line)
+		}
+	}
+}
+
+func TestNarrowNestedMargins(t *testing.T) {
+	const text = "> - abcdef"
+	for _, tc := range []struct {
+		width int
+		want  string
+	}{
+		{2, "ab\ncd\nef"},
+		{4, "│ ab\n│ cd\n│ ef"},
+		{7, "│ • abc\n│   def"},
+	} {
+		if got := rendered(t, text, tc.width); got != tc.want {
+			t.Errorf("nested list at %d columns: %q, want %q", tc.width, got, tc.want)
 		}
 	}
 }

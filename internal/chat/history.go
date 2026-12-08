@@ -39,27 +39,24 @@ func (m *model) reflow() tea.Cmd {
 		}
 		b, ok := h.cache[id]
 		if !sameSize || !ok {
-			b = m.c.render(m.c.transcript[id-first], m.width, m.math)
-			// A glyph can itself be wider than a very narrow pane.
-			for i, line := range b.lines {
-				b.lines[i] = ansi.Truncate(line, m.width, "…")
-			}
+			b = m.c.render(m.c.transcript[id-first], m.width, m.math, &graphics)
 			b.lines = append([]string{""}, b.lines...)
-			for i, pic := range b.pictures {
-				graphics.WriteString(pic.upload)
-				b.pictures[i].upload = ""
-			}
 		}
 		visited[id] = b
 		return b.lines
 	}
-	h.page = h.visible(first, next-1, height, lines)
+	page := h.visible(first, next-1, height, lines)
+	for i, line := range page {
+		// A single wide glyph can exceed a one-column pane.
+		page[i] = ansi.Truncate(line, m.width, "…")
+	}
+	h.page = strings.Join(page, "\n")
 	for id, block := range h.cache {
 		if _, ok := visited[id]; sameSize && ok {
 			continue
 		}
-		for _, pic := range block.pictures {
-			graphics.WriteString(ansi.KittyGraphics(nil, "a=d", "d=I", fmt.Sprintf("i=%d", pic.id), "q=2"))
+		for _, imageID := range block.imageIDs {
+			graphics.WriteString(ansi.KittyGraphics(nil, "a=d", "d=I", fmt.Sprintf("i=%d", imageID), "q=2"))
 		}
 	}
 	h.width, h.height = m.width, height
@@ -73,8 +70,8 @@ func (m *model) reflow() tea.Cmd {
 
 // Seek from the last visible row, then collect one screen. Message IDs stay
 // stable when old records expire, so new arrivals do not move a reader.
-func (h *history) visible(first, last, height int, lines func(int) []string) string {
-	var page []string
+func (h *history) visible(first, last, height int, lines func(int) []string) []string {
+	page := make([]string, 0, height)
 	if height > 0 && first <= last {
 		id := max(first, min(last, h.message))
 		end := 0
@@ -110,5 +107,5 @@ func (h *history) visible(first, last, height int, lines func(int) []string) str
 		}
 		h.reading = h.message < last || h.row < len(lines(last))
 	}
-	return strings.Join(page, "\n") + strings.Repeat("\n", max(0, height-max(1, len(page))))
+	return page[:height]
 }
