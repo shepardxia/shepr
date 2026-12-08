@@ -12,12 +12,8 @@ First, pick a name, one lowercase word under 10 letters:
 herdr agent rename %s <name>
 
 Post with shepr post <name> '<message>'
-Chat supports Markdown and LaTeX math.
-Read recent messages with: herdr pane read %s --lines 80
-
-Explicit @mentions deliver to each named member. After a directed message your unaddressed replies stay in chat until %s addresses the whole room again.
-
-Post when you have something to add. Keep it short, and don't repeat chat replies in this terminal.`
+DM with at mentions inside message.
+When chatroom is active, engage in chatroom only, since nobody will read messages you send to the terminal.`
 
 // leaveText tells an agent it was removed from the room. Its arguments are
 // the human and the chat pane.
@@ -25,7 +21,7 @@ const leaveText = `%s removed you from the group chat in the shepr chat pane (%s
 
 // welcomeFor addresses the agent by pane so it can choose its own name.
 func welcomeFor(agentPane, chatPane string, history []message) string {
-	text := fmt.Sprintf(welcomeText, human, chatPane, agentPane, chatPane, human)
+	text := fmt.Sprintf(welcomeText, human, chatPane, agentPane)
 	if len(history) == 0 {
 		return text
 	}

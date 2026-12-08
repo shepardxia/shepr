@@ -227,9 +227,6 @@ func TestMathDelivery(t *testing.T) {
 	if len(got) != 1 || got[0] != "lee: "+source || len(c.agents["w1:p3"].pending) != 0 {
 		t.Fatalf("wrong math delivery: %v", got)
 	}
-	if !strings.Contains(welcomeFor("agent", "room", nil), "Markdown and LaTeX math") {
-		t.Fatal("missing room formatting hint")
-	}
 }
 
 // Centers of four colored x's, relative to the red x, from LuaLaTeX with
