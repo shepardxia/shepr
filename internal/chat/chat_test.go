@@ -13,8 +13,7 @@ import (
 	"github.com/shepardxia/shepr/internal/herdr"
 )
 
-// Stand in for Herdr at its socket. The room and the posting client both use
-// their normal transports, and the test sees the prompts each pane receives.
+// Capture the prompts each pane receives over the Herdr socket.
 func herdrPrompts(t *testing.T) <-chan string {
 	t.Helper()
 	t.Setenv("TMPDIR", "/tmp") // Keep Unix socket addresses within Darwin's limit.

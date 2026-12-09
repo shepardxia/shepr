@@ -25,8 +25,8 @@ message every agent in the tab.
 
 Use `@rook @wren` or `@rook,@wren` to DM both agents. Each gets one copy.
 Only names of room members direct a message. Shift+Enter adds
-a line. Enter sends. Drag over text to copy it. The wheel and Up/Down scroll
-the room by line. Page Up and Page Down scroll by page. Ctrl+P and Ctrl+N
+a line. Enter sends. Drag over text to copy it. The wheel scrolls the room
+by line. Page Up and Page Down scroll by page. The Up and Down arrow keys
 move through the draft and recall sent messages at its ends. New posts follow
 at the bottom and keep your place while you read earlier messages.
 

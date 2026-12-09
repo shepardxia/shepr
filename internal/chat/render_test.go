@@ -2,7 +2,6 @@ package chat
 
 import (
 	"encoding/base64"
-	"fmt"
 	"image"
 	"image/png"
 	"strings"
@@ -15,13 +14,16 @@ import (
 
 func TestReadHistoryWhileComposing(t *testing.T) {
 	m := newModel(&chat{})
-	for i := range 18 {
-		m.input.SetValue(fmt.Sprintf("message %d", i))
+	for range 18 {
+		m.input.SetValue("sent message")
 		m.submit()
 	}
 	m.Update(tea.WindowSizeMsg{Width: 64, Height: 18})
 	m.Update(tea.PasteMsg{Content: "draft\nsecond line"})
-	m.Update(tea.KeyPressMsg{Code: tea.KeyUp}) // Herdr's alternate-screen wheel event.
+	m.Update(tea.MouseWheelMsg{Button: tea.MouseWheelUp})
+	m.Update(tea.KeyPressMsg{Code: tea.KeyUp})
+	m.Update(tea.KeyPressMsg{Code: tea.KeyHome})
+	m.Update(tea.PasteMsg{Content: "first "})
 	before := m.View().Content
 	m.c.publish(message{author: "fen", text: "Latest result\n\nRun | Log-score\nv35 | −4.77\nv36 | $x_i$"})
 	m.Update(tea.WindowSizeMsg{Width: 64, Height: 18})
@@ -33,7 +35,7 @@ func TestReadHistoryWhileComposing(t *testing.T) {
 		m.Update(tea.KeyPressMsg{Code: tea.KeyPgDown})
 	}
 	screen := ansi.Strip(m.View().Content)
-	for _, want := range []string{"Latest result", "Run: v35", "Run: v36", "−4.77", "$x_i$", "draft", "second line"} {
+	for _, want := range []string{"Latest result", "Run: v35", "Run: v36", "−4.77", "$x_i$", "first draft", "second line"} {
 		if !strings.Contains(screen, want) {
 			t.Fatalf("missing %q after resize and scroll:\n%s", want, screen)
 		}
@@ -43,7 +45,6 @@ func TestReadHistoryWhileComposing(t *testing.T) {
 	}
 }
 
-// Compare the positions of the two colored terms in the terminal image.
 func TestAlignedEquation(t *testing.T) {
 	source := `$$\begin{aligned}{\color{red}A_\alpha \to B_\alpha} && c\in E \\ S && {\color{blue}D_i \in X}\end{aligned}$$`
 	var wire, data strings.Builder

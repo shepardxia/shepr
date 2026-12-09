@@ -20,6 +20,9 @@ type history struct {
 }
 
 func (m *model) reflow() tea.Cmd {
+	if m.drag != nil {
+		return nil
+	}
 	h := &m.history
 	height := max(0, m.height-1-m.input.Height())
 	if m.width < 1 {

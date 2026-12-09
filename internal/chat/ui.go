@@ -28,8 +28,8 @@ const roomHelp = addUsage + `     start an agent here or bring a live agent into
 ctrl+v               paste an image or text from the clipboard
 ctrl+c               clear the draft or quit an empty draft
 tab                  complete a name or command
-ctrl+p / ctrl+n      move through the draft or recall sent messages at its ends
-wheel / up / down    scroll the chat by one line
+up / down            move through the draft or recall sent messages at its ends
+wheel                scroll the chat by one line
 pgup / pgdn          scroll the chat
 f2                   toggle message source for copying
 shift+enter          new line (also alt+enter or ctrl+j)
@@ -63,18 +63,21 @@ func (c *chat) addable() []string {
 }
 
 type model struct {
-	c       *chat
-	width   int
-	height  int
-	input   textarea.Model
-	sent    []string // what the human sent, oldest first
-	recall  int      // index into sent while recalling, len(sent) otherwise
-	draft   string   // the unsent text recalling set aside
-	display displayOptions
-	history history
-	images  []attachment
-	loading *pendingPaste
-	pending string // a command under way, shown until its result arrives
+	c           *chat
+	width       int
+	height      int
+	input       textarea.Model
+	sent        []string // what the human sent, oldest first
+	recall      int      // index into sent while recalling, len(sent) otherwise
+	draft       string   // the unsent text recalling set aside
+	display     displayOptions
+	history     history
+	drag        *textDrag
+	lastClick   tea.Mouse
+	lastClickAt time.Time
+	images      []attachment
+	loading     *pendingPaste
+	pending     string // a command under way, shown until its result arrives
 }
 
 // doneMsg is a command's result.
@@ -101,8 +104,7 @@ func newModel(c *chat) *model {
 }
 
 func (m *model) Init() tea.Cmd {
-	// Alternate scroll lets Herdr send wheel notches as arrows and keep drag-to-copy.
-	return tea.Batch(pollRoster, tea.RequestForegroundColor, tea.Raw(ansi.SetMode(ansi.DECMode(1007))+mathGraphicsQuery+ansi.WindowOp(16)))
+	return tea.Batch(pollRoster, tea.RequestForegroundColor, tea.Raw(mathGraphicsQuery+ansi.WindowOp(16)))
 }
 
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -146,6 +148,7 @@ func (m *model) handle(msg tea.Msg) tea.Cmd {
 		m.c.note(string(msg))
 		return nil
 	case tea.WindowSizeMsg:
+		m.drag = nil
 		m.width, m.height = msg.Width, msg.Height
 		m.input.MaxHeight = max(1, min(8, m.height-1))
 		m.input.SetWidth(max(m.width, 1))
@@ -157,7 +160,37 @@ func (m *model) handle(msg tea.Msg) tea.Cmd {
 			m.loading.sendWhenReady = false
 		}
 		return m.pasteText(msg.Content)
+	case tea.MouseClickMsg:
+		if msg.Button == tea.MouseLeft {
+			m.drag = nil
+			m.drag = newTextDrag(m.View().Content, msg.X, msg.Y)
+		}
+		return nil
+	case tea.MouseMotionMsg:
+		if m.drag != nil {
+			m.drag.move(msg.X, msg.Y)
+		}
+		return nil
+	case tea.MouseReleaseMsg:
+		if drag := m.drag; drag != nil && msg.Button == tea.MouseLeft {
+			m.drag = nil
+			drag.move(msg.X, msg.Y)
+			if _, text := drag.selection(); text != "" {
+				m.lastClickAt = time.Time{}
+				return tea.SetClipboard(text)
+			}
+			if drag.start == drag.end && m.lastClick == msg.Mouse() && time.Since(m.lastClickAt) < 400*time.Millisecond {
+				m.lastClickAt = time.Time{}
+				if word := drag.word(); word != "" {
+					return tea.SetClipboard(word)
+				}
+			} else {
+				m.lastClick, m.lastClickAt = msg.Mouse(), time.Now()
+			}
+		}
+		return nil
 	case tea.MouseWheelMsg:
+		m.drag = nil
 		switch msg.Button {
 		case tea.MouseWheelUp:
 			m.history.scroll = -1
@@ -166,13 +199,8 @@ func (m *model) handle(msg tea.Msg) tea.Cmd {
 		}
 		return nil
 	case tea.KeyPressMsg:
+		m.drag = nil
 		switch msg.String() {
-		case "up":
-			m.history.scroll = -1
-			return nil
-		case "down":
-			m.history.scroll = 1
-			return nil
 		case "pgup":
 			m.history.scroll = -m.history.height
 			return nil
@@ -207,7 +235,7 @@ func (m *model) handle(msg tea.Msg) tea.Cmd {
 				}
 				return nil
 			}
-		case "ctrl+p":
+		case "up":
 			// Line counts explicit newlines; RowOffset also accounts for
 			// wrapping, so a long paragraph still gets normal cursor movement.
 			if m.input.Line() == 0 && m.input.LineInfo().RowOffset == 0 && m.recall > 0 {
@@ -218,7 +246,7 @@ func (m *model) handle(msg tea.Msg) tea.Cmd {
 				m.input.SetValue(m.sent[m.recall])
 				return nil
 			}
-		case "ctrl+n":
+		case "down":
 			line := m.input.LineInfo()
 			if m.input.Line() == m.input.LineCount()-1 && line.RowOffset == line.Height-1 && m.recall < len(m.sent) {
 				m.recall++
@@ -290,8 +318,12 @@ func (m *model) remember(text string) {
 
 func (m *model) View() tea.View {
 	v := tea.NewView("")
-	// Herdr handles drag-to-copy when the pane leaves mouse reporting off.
+	v.MouseMode = tea.MouseModeCellMotion
 	v.AltScreen = true
+	if m.drag != nil {
+		v.Content, _ = m.drag.selection()
+		return v
+	}
 	if m.width < 1 || m.height < 1 {
 		return v
 	}
