@@ -58,7 +58,7 @@ func (m *model) reflow() tea.Cmd {
 		if _, ok := visited[id]; sameLayout && ok {
 			continue
 		}
-		for _, imageID := range block.imageIDs {
+		for imageID := range block.equations {
 			graphics.WriteString(ansi.KittyGraphics(nil, "a=d", "d=I", fmt.Sprintf("i=%d", imageID), "q=2"))
 		}
 	}

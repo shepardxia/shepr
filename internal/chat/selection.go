@@ -2,21 +2,29 @@ package chat
 
 import (
 	"image"
+	"maps"
 	"regexp"
 	"strings"
 
 	"charm.land/lipgloss/v2"
+	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/charmbracelet/x/ansi/kitty"
 )
 
 // A drag selects cells from the frame where it started, even if a post arrives.
 type textDrag struct {
 	lines      []string
+	equations  map[int]string
 	start, end image.Point
 }
 
-func newTextDrag(frame string, x, y int) *textDrag {
+func newTextDrag(frame string, x, y int, cache map[int]renderedMessage) *textDrag {
 	d := &textDrag{lines: strings.Split(frame, "\n")}
+	d.equations = make(map[int]string)
+	for _, block := range cache {
+		maps.Copy(d.equations, block.equations)
+	}
 	d.move(x, y)
 	d.start = d.end
 	return d
@@ -33,7 +41,10 @@ func (d *textDrag) word() string {
 	offset := len(ansi.Truncate(line, d.start.X, ""))
 	for _, span := range token.FindAllStringIndex(line, -1) {
 		if span[0] <= offset && offset < span[1] {
-			return line[span[0]:span[1]]
+			left := ansi.StringWidth(line[:span[0]])
+			right := left + ansi.StringWidth(line[span[0]:span[1]])
+			word, _ := d.copyRow(ansi.Cut(d.lines[d.start.Y], left, right), make(map[int]bool))
+			return word
 		}
 	}
 	return ""
@@ -49,6 +60,7 @@ func (d *textDrag) selection() (frame, text string) {
 	}
 	lines := append([]string(nil), d.lines...)
 	var selected []string
+	seen := make(map[int]bool)
 	for row := a.Y; row <= b.Y; row++ {
 		line := lines[row]
 		width := ansi.StringWidth(line)
@@ -63,8 +75,36 @@ func (d *textDrag) selection() (frame, text string) {
 			}
 		}
 		part := ansi.Cut(line, left, right)
-		selected = append(selected, ansi.Strip(part))
+		if value, keep := d.copyRow(part, seen); keep {
+			selected = append(selected, value)
+		}
 		lines[row] = ansi.Cut(line, 0, left) + lipgloss.NewStyle().Reverse(true).Render(part) + ansi.Cut(line, right, width)
 	}
 	return strings.Join(lines, "\n"), strings.Join(selected, "\n")
+}
+
+// Each Kitty placeholder carries its image ID in its foreground color.
+// A drag over any part of an equation copies its TeX once, even across rows.
+func (d *textDrag) copyRow(part string, seen map[int]bool) (string, bool) {
+	if !strings.ContainsRune(part, kitty.Placeholder) {
+		return ansi.Strip(part), true
+	}
+	var out strings.Builder
+	for _, line := range uv.NewStyledString(part).Lines(ansi.GraphemeWidth) {
+		for _, cell := range line {
+			if strings.HasPrefix(cell.Content, string(kitty.Placeholder)) && cell.Style.Fg != nil {
+				r, g, b, _ := cell.Style.Fg.RGBA()
+				id := int(r>>8)<<16 | int(g>>8)<<8 | int(b>>8)
+				if tex, ok := d.equations[id]; ok {
+					if !seen[id] {
+						out.WriteString(tex)
+						seen[id] = true
+					}
+					continue
+				}
+			}
+			out.WriteString(cell.Content)
+		}
+	}
+	return out.String(), out.Len() > 0
 }

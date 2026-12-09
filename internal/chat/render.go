@@ -22,8 +22,8 @@ import (
 var bold = lipgloss.NewStyle().Bold(true)
 
 type renderedMessage struct {
-	lines    []string
-	imageIDs []int
+	lines     []string
+	equations map[int]string
 }
 
 type displayOptions struct {
@@ -33,10 +33,10 @@ type displayOptions struct {
 }
 
 type formatter struct {
-	display  displayOptions
-	source   []byte
-	graphics io.Writer
-	imageIDs []int
+	display   displayOptions
+	source    []byte
+	graphics  io.Writer
+	equations map[int]string
 }
 
 func (c *chat) render(msg message, width int, display displayOptions, graphics io.Writer) renderedMessage {
@@ -50,10 +50,10 @@ func (c *chat) render(msg message, width int, display displayOptions, graphics i
 		lines = append(lines, strings.Split(r.body(msg.text, width), "\n")...)
 	}
 	for _, img := range msg.images {
-		label := fileLink(img.name, img.path)
+		label := fileLink(img.path)
 		lines = append(lines, strings.Split(lipgloss.Wrap(label, width, ""), "\n")...)
 	}
-	return renderedMessage{lines, r.imageIDs}
+	return renderedMessage{lines, r.equations}
 }
 
 func (r *formatter) body(body string, width int) string {
@@ -99,13 +99,13 @@ func (r *formatter) node(n ast.Node, width int) string {
 		return lipgloss.NewStyle().Strikethrough(true).Render(r.children(n, width, ""))
 	case *ast.CodeSpan:
 		if value := string(v.Text(src)); filepath.IsAbs(value) {
-			return fileLink(value, value)
+			return fileLink(value)
 		}
 		return lipgloss.NewStyle().Foreground(lipgloss.Color("6")).Render(strings.ReplaceAll(string(v.Text(src)), "\n", " "))
 	case *ast.Link:
 		label, destination := r.children(n, width, ""), string(v.Destination)
 		if filepath.IsAbs(label) && destination == "https://"+label {
-			return fileLink(label, label)
+			return fileLink(label)
 		}
 		if label != destination {
 			return label + " (" + link(destination, destination) + ")"
@@ -113,7 +113,7 @@ func (r *formatter) node(n ast.Node, width int) string {
 		return link(label, destination)
 	case *ast.AutoLink:
 		if path := string(v.Label(src)); filepath.IsAbs(path) {
-			return fileLink(path, path)
+			return fileLink(path)
 		}
 		return link(string(v.Label(src)), string(v.URL(src)))
 	case *ast.Image:
@@ -177,7 +177,7 @@ func wrapProse(s string, width int) string {
 func link(label, dest string) string {
 	if filepath.IsAbs(dest) && !strings.HasPrefix(dest, "//") {
 		if path, err := url.PathUnescape(dest); err == nil {
-			return fileLink(label, path)
+			return fileLink(path)
 		}
 	}
 	return ansi.SetHyperlink(string(util.URLEscape([]byte(dest), true))) + label + ansi.ResetHyperlink()

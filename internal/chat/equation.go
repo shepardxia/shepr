@@ -41,12 +41,12 @@ func (r *formatter) typeset(formula string, width int, inline bool) string {
 	if tree == nil {
 		return ""
 	}
-	return r.place(tree, descent, width, cw, ch, inline)
+	return r.place(tree, descent, width, cw, ch, inline, formula)
 }
 
 // Draw in terminal pixels directly from the vector geometry. Ink and advance
 // can differ (for example an italic overhang). Keep both inside the placement.
-func (r *formatter) place(tree *svg.Tree, descent float64, width, cw, ch int, inline bool) string {
+func (r *formatter) place(tree *svg.Tree, descent float64, width, cw, ch int, inline bool, formula string) string {
 	w, h := float64(tree.Size().Width()), float64(tree.Size().Height())
 	ink, ok := tree.Root().AbsStrokeBoundingBox()
 	if !ok {
@@ -98,7 +98,14 @@ func (r *formatter) place(tree *svg.Tree, descent float64, width, cw, ch int, in
 	if err := kitty.EncodeGraphics(r.graphics, canvas.AsRGBA(), &placement); err != nil {
 		return ""
 	}
-	r.imageIDs = append(r.imageIDs, id)
+	if r.equations == nil {
+		r.equations = make(map[int]string)
+	}
+	if inline {
+		r.equations[id] = "$" + formula + "$"
+	} else {
+		r.equations[id] = "$$\n" + formula + "\n$$"
+	}
 	var grid strings.Builder
 	for y := 0; y < rows; y++ {
 		if y > 0 {
