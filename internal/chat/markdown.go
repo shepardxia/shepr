@@ -22,7 +22,7 @@ var markdown = goldmark.New(
 		InlineDelimiters: []pass.Delimiters{{Open: `\(`, Close: `\)`}},
 		BlockDelimiters:  []pass.Delimiters{{Open: "$$", Close: "$$"}, {Open: `\[`, Close: `\]`}},
 	})),
-	goldmark.WithParserOptions(parser.WithInlineParsers(util.Prioritized(dollarParser{}, 500))),
+	goldmark.WithParserOptions(parser.WithInlineParsers(util.Prioritized(dollarParser{}, 500), util.Prioritized(pathParser{}, 500))),
 )
 
 // Dollar math may start with a digit, but cannot close immediately before one.

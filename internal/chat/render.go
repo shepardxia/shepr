@@ -6,6 +6,7 @@ import (
 	"image/color"
 	"io"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"unicode"
 
@@ -49,8 +50,8 @@ func (c *chat) render(msg message, width int, display displayOptions, graphics i
 		lines = append(lines, strings.Split(r.body(msg.text, width), "\n")...)
 	}
 	for _, img := range msg.images {
-		uri := (&url.URL{Scheme: "file", Path: img.path}).String()
-		lines = append(lines, strings.Split(lipgloss.Wrap(ansi.SetHyperlink(uri)+img.name+ansi.ResetHyperlink(), width, ""), "\n")...)
+		label := fileLink(img.name, img.path)
+		lines = append(lines, strings.Split(lipgloss.Wrap(label, width, ""), "\n")...)
 	}
 	return renderedMessage{lines, r.imageIDs}
 }
@@ -97,17 +98,30 @@ func (r *formatter) node(n ast.Node, width int) string {
 	case *ext.Strikethrough:
 		return lipgloss.NewStyle().Strikethrough(true).Render(r.children(n, width, ""))
 	case *ast.CodeSpan:
+		if value := string(v.Text(src)); filepath.IsAbs(value) {
+			return fileLink(value, value)
+		}
 		return lipgloss.NewStyle().Foreground(lipgloss.Color("6")).Render(strings.ReplaceAll(string(v.Text(src)), "\n", " "))
 	case *ast.Link:
 		label, destination := r.children(n, width, ""), string(v.Destination)
+		if filepath.IsAbs(label) && destination == "https://"+label {
+			return fileLink(label, label)
+		}
 		if label != destination {
 			return label + " (" + link(destination, destination) + ")"
 		}
 		return link(label, destination)
 	case *ast.AutoLink:
+		if path := string(v.Label(src)); filepath.IsAbs(path) {
+			return fileLink(path, path)
+		}
 		return link(string(v.Label(src)), string(v.URL(src)))
 	case *ast.Image:
-		return string(v.Destination)
+		dest := string(v.Destination)
+		if filepath.IsAbs(dest) {
+			return link(dest, dest)
+		}
+		return dest
 	case *ast.Blockquote:
 		return r.indented(n, width, "│ ", "│ ", "\n\n")
 	case *ast.List:
@@ -161,6 +175,11 @@ func wrapProse(s string, width int) string {
 }
 
 func link(label, dest string) string {
+	if filepath.IsAbs(dest) && !strings.HasPrefix(dest, "//") {
+		if path, err := url.PathUnescape(dest); err == nil {
+			return fileLink(label, path)
+		}
+	}
 	return ansi.SetHyperlink(string(util.URLEscape([]byte(dest), true))) + label + ansi.ResetHyperlink()
 }
 

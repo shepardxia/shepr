@@ -143,6 +143,9 @@ func (m *model) handle(msg tea.Msg) tea.Cmd {
 	case deliveredMsg:
 		m.c.delivered(msg)
 		return nil
+	case fileOpenError:
+		m.c.note(string(msg))
+		return nil
 	case doneMsg:
 		m.pending = ""
 		m.c.note(string(msg))
@@ -178,6 +181,11 @@ func (m *model) handle(msg tea.Msg) tea.Cmd {
 			if _, text := drag.selection(); text != "" {
 				m.lastClickAt = time.Time{}
 				return tea.SetClipboard(text)
+			}
+			if drag.start == drag.end && msg.Y < m.history.height {
+				if path := drag.fileAtClick(); path != "" {
+					return openFile(path)
+				}
 			}
 			if drag.start == drag.end && m.lastClick == msg.Mouse() && time.Since(m.lastClickAt) < 400*time.Millisecond {
 				m.lastClickAt = time.Time{}
