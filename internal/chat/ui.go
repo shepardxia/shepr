@@ -29,7 +29,7 @@ ctrl+v               paste an image or text from the clipboard
 ctrl+c               clear the draft or quit an empty draft
 tab                  complete a name or command
 up / down            move through the draft or recall sent messages at its ends
-wheel                scroll the chat by one line
+wheel                scroll the chat by three lines
 pgup / pgdn          scroll the chat
 f2                   toggle message source for copying
 shift+enter          new line (also alt+enter or ctrl+j)
@@ -190,12 +190,13 @@ func (m *model) handle(msg tea.Msg) tea.Cmd {
 		}
 		return nil
 	case tea.MouseWheelMsg:
+		const wheelLines = 3
 		m.drag = nil
 		switch msg.Button {
 		case tea.MouseWheelUp:
-			m.history.scroll = -1
+			m.history.scroll = -wheelLines
 		case tea.MouseWheelDown:
-			m.history.scroll = 1
+			m.history.scroll = wheelLines
 		}
 		return nil
 	case tea.KeyPressMsg:
