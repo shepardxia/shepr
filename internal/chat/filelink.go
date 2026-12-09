@@ -38,7 +38,5 @@ func (pathParser) Parse(_ ast.Node, r text.Reader, pc parser.Context) ast.Node {
 
 func fileLink(path string) string {
 	uri := (&url.URL{Scheme: "file", Path: path}).String()
-	// Herdr can strip OSC 8 metadata. Keep the scheme in the visible address
-	// so the outer terminal can still identify it as a local file.
-	return ansi.SetHyperlink(uri) + lipgloss.NewStyle().Underline(true).Render(uri) + ansi.ResetHyperlink()
+	return ansi.SetHyperlink(uri) + lipgloss.NewStyle().Underline(true).Render(path) + ansi.ResetHyperlink()
 }
