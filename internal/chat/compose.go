@@ -2,6 +2,9 @@ package chat
 
 import (
 	"errors"
+	"path/filepath"
+	"strings"
+	"unicode"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/atotto/clipboard"
@@ -36,8 +39,22 @@ func (m *model) pasteClipboard() tea.Cmd {
 }
 
 func (m *model) pasteText(content string) tea.Cmd {
+	content = plainText(content)
+	if filepath.IsAbs(content) && !strings.HasPrefix(content, "//") && !strings.ContainsFunc(content, unicode.IsSpace) {
+		line := []rune(strings.Split(m.input.Value(), "\n")[m.input.Line()])
+		col := min(m.input.Column(), len(line))
+		if col > 0 {
+			prev := line[col-1]
+			if unicode.IsLetter(prev) || unicode.IsNumber(prev) || strings.ContainsRune(".,;:!?", prev) {
+				content = " " + content
+			}
+		}
+		if col < len(line) && (unicode.IsLetter(line[col]) || unicode.IsNumber(line[col])) {
+			content += " "
+		}
+	}
 	var cmd tea.Cmd
-	m.input, cmd = m.input.Update(tea.PasteMsg{Content: plainText(content)})
+	m.input, cmd = m.input.Update(tea.PasteMsg{Content: content})
 	return cmd
 }
 
