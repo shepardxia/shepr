@@ -1,5 +1,35 @@
 import { BoxRenderable, ImageRenderable, TextRenderable, type RenderContext, type ImageRenderableOptions, type Selection } from "@opentui/core"
-import { renderLatexToPng } from "opentui-math/graphics"
+// @ts-expect-error MathJax does not ship types for its packaged Node entry point.
+import MathJax from "mathjax"
+import { Resvg } from "@resvg/resvg-js"
+
+// A widget displays one formula. MathJax's default inline output instead splits
+// at break opportunities and returns several SVGs for a browser to lay out.
+const typesetter = MathJax.init({
+  loader: { load: ["input/tex", "output/svg"] },
+  svg: { fontCache: "local", linebreaks: { inline: false } },
+})
+
+async function typeset(tex: string, inline: boolean, aspect: number) {
+  const math = await typesetter
+  const node = await math.tex2svgPromise(tex, { display: !inline })
+  const a = math.startup.adaptor
+  const [svg] = a.tags(node, "svg")
+  if (!svg || a.tags(svg, "g").some((g: unknown) => a.getAttribute(g, "data-mml-node") === "merror")) return
+  const [left, top, width, height] = String(a.getAttribute(svg, "viewBox")).split(/\s+/).map(Number)
+  // MathJax uses 1000 units per em. Reserve whole terminal cells, including
+  // the leading around the glyphs, so short expressions share the prose baseline.
+  const cellH = 1450, cellW = cellH * aspect
+  const columns = Math.ceil(width / cellW), rows = inline ? 1 : Math.ceil(height / cellH)
+  if (!(columns > 0 && rows > 0) || inline && height > cellH || columns * rows > 1600) return
+  const w = columns * cellW, h = rows * cellH
+  const y = inline ? Math.max(top + height - h, Math.min(top, -0.77 * h)) : top - (h - height) / 2
+  a.setAttribute(svg, "viewBox", [left - (w - width) / 2, y, w, h].join(" "))
+  a.setAttribute(svg, "width", String(Math.max(1, Math.round(columns * 48 * aspect))))
+  a.setAttribute(svg, "height", String(rows * 48))
+  a.setAttribute(svg, "color", "#e8e8f0")
+  return { png: new Resvg(a.serializeXML(svg), { font: { loadSystemFonts: false } }).render().asPng(), columns, rows }
+}
 
 // The formula is one selectable object in the layout, regardless of how it is painted.
 export class Equation extends BoxRenderable {
@@ -8,13 +38,12 @@ export class Equation extends BoxRenderable {
     const label = new TextRenderable(ctx, { content: source, wrapMode: "char" })
     this.add(label)
     if (!(ctx.capabilities?.kitty_graphics || ctx.capabilities?.sixel)) return
-    void renderLatexToPng(tex, {
-      displayMode: !inline, fontSize: 28, pixelRatio: 2, maxRasterPixels: 2_000_000,
-    }).then(({ png, width, height, svg }) => {
-      if (this.isDestroyed || svg.includes('data-mml-node="merror"')) return
-      const rows = inline ? 1 : Math.max(1, Math.ceil(height / 64))
-      const columns = Math.max(1, Math.ceil(width / (inline ? Math.max(32, height / 2) : 32)))
-      if (inline && height > 85) return
+    if (tex.length > 16_384) return
+    const pixels = ctx.resolution
+    const aspect = pixels?.height && ctx.width ? (pixels.width / ctx.width) / (pixels.height / ctx.height) : 0.5
+    void typeset(tex, inline, aspect).then(result => {
+      if (!result || this.isDestroyed) return
+      const { png, columns, rows } = result
       this.width = columns
       const image = new FormulaImage(ctx, source, {
         source: png, width: columns, maxWidth: "100%", height: rows,

@@ -162,7 +162,18 @@ export function chatView(r: CliRenderer, clipboard: Pick<ClipboardService, "writ
   })
   r.on("selection", (selection: Selection) => {
     if (selection.behavior === "cell" && selection.anchor.x === selection.focus.x && selection.anchor.y === selection.focus.y) return
-    const text = selection.getSelectedText()
+    // A selected widget supplies its clipboard text as a unit. A two-row
+    // image can contribute six lines of TeX before the next widget starts.
+    const chunks = selection.selectedRenderables.filter(widget => !widget.isDestroyed)
+      .sort((a, b) => a.y - b.y || a.x - b.x)
+    let text = "", previousRow: number | undefined
+    for (const widget of chunks) {
+      const part = widget.getSelectedText()
+      if (!part) continue
+      if (previousRow !== undefined && widget.y !== previousRow) text += "\n"
+      text += part
+      previousRow = widget.y
+    }
     if (text) void clipboard.writeText(text, { destination: "terminal-only" })
   })
   r.keyInput.on("keypress", key => {

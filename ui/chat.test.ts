@@ -24,6 +24,19 @@ test("read a result, copy the equation, and keep editing while the room scrolls"
     const y = frame.findIndex(s => s.startsWith("Compare"))
     await screen.mockMouse.drag(0, y, 18, y)
     expect(copied).toBe("Compare $Q_K$ here.")
+    // The equation takes fewer screen rows than its source. Copying through
+    // the following code must keep both blocks in reading order.
+    Object.assign(screen.renderer.capabilities!, { kitty_graphics: true })
+    screen.resize(60, 24)
+    const equation = ["$$", "\\begin{aligned}", "a &= 1 " + "\\\\", "b &= 2", "\\end{aligned}", "$$"].join("\n")
+    post("Start here.\n\n" + equation + "\n\n```python\ndef mean(xs):\n    return sum(xs) / len(xs)\n```")
+    await screen.waitForFrame(frame => frame.includes("def mean(xs)") && !frame.includes("begin{aligned}"))
+    await screen.waitForVisualIdle()
+    const rows = screen.captureCharFrame().split("\n")
+    await screen.mockMouse.drag(0, rows.findIndex(s => s.startsWith("Start here.")),
+      27, rows.findIndex(s => s.includes("return sum(xs)")))
+    expect(copied).toBe("Start here.\n" + equation + "\ndef mean(xs):\n    return sum(xs) / len(xs)")
+
     await screen.mockInput.pasteBracketedText("first\nsecond")
     for (let i = 0; i < 24; i++) post("update " + i)
     screen.resize(36, 12)
