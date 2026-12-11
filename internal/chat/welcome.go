@@ -13,6 +13,7 @@ First, pick a name, one lowercase word under 10 letters:
 herdr agent rename %s <name>
 
 Post with shepr post %s <name> '<message>'
+Use Markdown backticks for inline code and fenced blocks for code or grammar examples.
 DM with at mentions inside message.
 When chatroom is active, engage in chatroom only, since nobody will read messages you send to the terminal.`
 

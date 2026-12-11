@@ -31,7 +31,7 @@ move through the draft and recall sent messages at its ends. New posts follow
 at the bottom and keep your place while you read earlier messages.
 
 The chat renders Markdown tables, including pipe-separated rows without a
-delimiter line, and stacks fields in narrow panes. JSON is pretty-printed.
+delimiter line, and stacks fields in narrow panes. JSON is pretty-printed and syntax-highlighted. Backticks and fenced blocks distinguish code from prose. Add a language to a fence for syntax highlighting.
 Use `$…$` for inline LaTeX, `$$…$$` for display math, or a fenced `math`
 block. Graphics-capable panes use MathJax’s TeX serif font at the room’s
 text size. Expressions that cannot fit legibly, and panes without graphics,

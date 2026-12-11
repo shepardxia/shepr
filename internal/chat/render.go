@@ -11,6 +11,10 @@ import (
 	"unicode"
 
 	"charm.land/lipgloss/v2"
+	"github.com/alecthomas/chroma/v2"
+	"github.com/alecthomas/chroma/v2/formatters"
+	"github.com/alecthomas/chroma/v2/lexers"
+	"github.com/alecthomas/chroma/v2/styles"
 	"github.com/charmbracelet/x/ansi"
 	pass "github.com/gohugoio/hugo-goldmark-extensions/passthrough"
 	"github.com/yuin/goldmark/ast"
@@ -19,6 +23,7 @@ import (
 	"github.com/yuin/goldmark/util"
 )
 
+var codeStyle = lipgloss.NewStyle().Foreground(ansi.BrightBlue)
 var bold = lipgloss.NewStyle().Bold(true)
 
 type renderedMessage struct {
@@ -73,7 +78,7 @@ func (r *formatter) body(body string, width int) string {
 	}
 	r.source = []byte(body)
 	if isJSON(r.source) {
-		return ansi.Hardwrap(string(prettyJSON(r.source)), width, true)
+		return codeBlock(string(prettyJSON(r.source)), "json", width)
 	}
 	root := markdown.Parser().Parse(text.NewReader(r.source))
 	return r.children(root, width, "\n\n")
@@ -111,7 +116,7 @@ func (r *formatter) node(n ast.Node, width int) string {
 		if value := string(v.Text(src)); filepath.IsAbs(value) {
 			return fileLink(value)
 		}
-		return lipgloss.NewStyle().Foreground(lipgloss.Color("6")).Render(strings.ReplaceAll(string(v.Text(src)), "\n", " "))
+		return codeStyle.Render(strings.ReplaceAll(string(v.Text(src)), "\n", " "))
 	case *ast.Link:
 		label, destination := r.children(n, width, ""), string(v.Destination)
 		if filepath.IsAbs(label) && destination == "https://"+label {
@@ -164,14 +169,17 @@ func (r *formatter) node(n ast.Node, width int) string {
 		return r.mathBlock(withoutDelimiters(v.Lines().Value(src), v.Delimiters), width)
 	case *ast.FencedCodeBlock:
 		body := v.Lines().Value(src)
-		switch strings.ToLower(string(v.Language(src))) {
+		language := strings.ToLower(string(v.Language(src)))
+		switch language {
 		case "math":
 			return r.mathBlock(body, width)
 		case "json":
 			body = prettyJSON(body)
 		}
-		return ansi.Hardwrap(strings.TrimSuffix(string(body), "\n"), width, true)
-	case *ast.CodeBlock, *ast.HTMLBlock:
+		return codeBlock(strings.TrimSuffix(string(body), "\n"), language, width)
+	case *ast.CodeBlock:
+		return codeBlock(strings.TrimSuffix(string(v.Lines().Value(src)), "\n"), "", width)
+	case *ast.HTMLBlock:
 		return ansi.Hardwrap(strings.TrimSuffix(string(n.Lines().Value(src)), "\n"), width, true)
 	default:
 		return string(n.Text(src))
@@ -186,11 +194,33 @@ func wrapProse(s string, width int) string {
 	if lipgloss.Width(s) > width {
 		s = ansi.Hardwrap(s, width, false)
 	}
+	return independentLines(strings.ReplaceAll(s, "\u200b", ""))
+}
+
+func codeBlock(source, language string, width int) string {
+	if language != "" {
+		if lexer := lexers.Get(language); lexer != nil && lexer != lexers.Fallback {
+			tokens, err := chroma.Coalesce(lexer).Tokenise(nil, source)
+			var styled strings.Builder
+			if err == nil && formatters.TTY16m.Format(&styled, styles.Get("catppuccin-mocha"), tokens) == nil {
+				return independentLines(ansi.Hardwrap(styled.String(), width, true))
+			}
+		}
+	}
+	lines := strings.Split(ansi.Hardwrap(source, width, true), "\n")
+	for i, line := range lines {
+		lines[i] = codeStyle.Render(line)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// Scrolling can reveal any row first. Each row must carry its own styles and links.
+func independentLines(s string) string {
 	var out strings.Builder
 	w := lipgloss.NewWrapWriter(&out)
 	_, _ = w.Write([]byte(s))
 	_ = w.Close()
-	return strings.ReplaceAll(out.String(), "\u200b", "")
+	return out.String()
 }
 
 func link(label, dest string) string {
