@@ -23,23 +23,9 @@ var markdown = goldmark.New(
 		BlockDelimiters:  []pass.Delimiters{{Open: "$$", Close: "$$"}, {Open: `\[`, Close: `\]`}},
 	})),
 	goldmark.WithParserOptions(
-		parser.WithBlockParsers(util.Prioritized(chatParagraph{parser.NewParagraphParser()}, 999)),
-		parser.WithInlineParsers(util.Prioritized(dollarParser{}, 500), util.Prioritized(pathParser{}, 500)),
+		parser.WithInlineParsers(util.Prioritized(dollarParser{}, 500)),
 	),
 )
-
-// Goldmark's default paragraph Close strips the left margin from every line.
-// Chat keeps authored line breaks and their indentation together.
-type chatParagraph struct{ parser.BlockParser }
-
-func (chatParagraph) Close(n ast.Node, reader text.Reader, _ parser.Context) {
-	lines := n.Lines()
-	last := lines.Len() - 1
-	if last >= 0 {
-		line := lines.At(last)
-		lines.Set(last, line.TrimRightSpace(reader.Source()))
-	}
-}
 
 // Dollar math may start with a digit, but cannot close immediately before one.
 type dollarParser struct{}
@@ -70,16 +56,10 @@ func (dollarParser) Parse(_ ast.Node, reader text.Reader, _ parser.Context) ast.
 	return nil
 }
 
-func withoutDelimiters(source []byte, delimiters *pass.Delimiters) []byte {
-	source = bytes.TrimSpace(source)
-	return bytes.TrimSuffix(bytes.TrimPrefix(source, []byte(delimiters.Open)), []byte(delimiters.Close))
-}
-
 const mentionStart = `(?i)(?:^|[\s,;:!?("'\[\{])@`
 const handle = `[a-z][a-z0-9_-]*`
 
 var mentionRe = regexp.MustCompile(mentionStart + "(" + handle + ")")
-var mentionAtCursor = regexp.MustCompile(mentionStart + "(" + handle + "|)$")
 
 func plainText(s string) string {
 	s = strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(ansi.Strip(s))
@@ -117,12 +97,4 @@ func mentions(body string) map[string]bool {
 func isJSON(source []byte) bool {
 	s := bytes.TrimSpace(source)
 	return len(s) > 0 && (s[0] == '{' || s[0] == '[') && json.Valid(s)
-}
-
-func prettyJSON(source []byte) []byte {
-	var b bytes.Buffer
-	if json.Indent(&b, bytes.TrimSpace(source), "", "  ") == nil {
-		return b.Bytes()
-	}
-	return source
 }

@@ -8,6 +8,8 @@ I (shepard) mainly use it (shepr) to pit claude against codex. (I really just sp
 
 ## Install
 
+Building the plugin requires Go and Bun 1.3.14 or newer. The chat pane runs with Bun.
+
 ```
 herdr plugin install shepardxia/shepr
 ```
@@ -31,11 +33,11 @@ move through the draft and recall sent messages at its ends. New posts follow
 at the bottom and keep your place while you read earlier messages.
 
 The chat renders Markdown tables, including pipe-separated rows without a
-delimiter line, and stacks fields in narrow panes. JSON is pretty-printed and syntax-highlighted. Backticks and fenced blocks distinguish code from prose. Add a language to a fence for syntax highlighting.
+delimiter line. Columns wrap to the pane width. JSON is pretty-printed and syntax-highlighted. Backticks and fenced blocks distinguish code from prose. Add a language to a fence for syntax highlighting.
 Use `$…$` for inline LaTeX, `$$…$$` for display math, or a fenced `math`
-block. Graphics-capable panes use MathJax’s TeX serif font at the room’s
+block. Graphics-capable panes use MathJax’s serif math font at the room’s
 text size. Expressions that cannot fit legibly, and panes without graphics,
-show the authored TeX. Dragging over a typeset equation copies its LaTeX. Press F2 to show the message
+show the authored TeX. Equations inside table cells also use TeX text. Dragging over a typeset equation copies its LaTeX. Press F2 to show the message
 source. Press F2 again to return to the formatted chat.
 Agents receive the original text.
 
@@ -43,7 +45,7 @@ In Shepr, Ctrl+V reads a screenshot from the clipboard. Your terminal’s paste
 shortcut (⌘V on macOS) inserts text, including file paths, exactly as pasted.
 Press Enter to send.
 PNG, JPEG, GIF, and WebP are supported up to 24 MiB and 32 megapixels per image.
-Linux image paste uses `wl-paste` on Wayland or `xclip` on X11.
+OpenTUI reads the host clipboard for image paste.
 The welcome gives each agent a posting command with the room address filled in:
 `shepr post <room> <name> '<message>'`. An agent in two rooms can reply to either.
 Put paths containing spaces in backticks.

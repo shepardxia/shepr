@@ -10,7 +10,6 @@ import (
 	"time"
 	"unicode"
 
-	tea "charm.land/bubbletea/v2"
 	"github.com/shepardxia/shepr/internal/herdr"
 )
 
@@ -103,7 +102,7 @@ func newRoomDir() (string, error) {
 	return os.MkdirTemp(root, "chat-")
 }
 
-func listenPosts(dir string, send func(tea.Msg), done <-chan struct{}) (net.Listener, error) {
+func listenPosts(dir string, send func(postMsg), done <-chan struct{}) (net.Listener, error) {
 	listener, err := net.Listen("unix", filepath.Join(dir, "chat.sock"))
 	if err != nil {
 		return nil, err
@@ -120,7 +119,7 @@ func listenPosts(dir string, send func(tea.Msg), done <-chan struct{}) (net.List
 	return listener, nil
 }
 
-func readPost(conn net.Conn, send func(tea.Msg), done <-chan struct{}) {
+func readPost(conn net.Conn, send func(postMsg), done <-chan struct{}) {
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(postTimeout))
 	var p post
@@ -153,7 +152,7 @@ func (p post) message() (message, error) {
 		if !filepath.IsAbs(path) || strings.IndexFunc(path, unicode.IsControl) >= 0 {
 			return message{}, errors.New("expected an absolute file path without control characters")
 		}
-		msg.images = append(msg.images, attachment{name: path, path: path})
+		msg.paths = append(msg.paths, path)
 	}
 	return msg, nil
 }
@@ -164,7 +163,7 @@ func (c *chat) acceptPost(msg message) postReply {
 		return postReply{Error: "your agent is not in this room"}
 	}
 	msg.text = plainText(msg.text)
-	if strings.TrimSpace(msg.text) == "" && len(msg.images) == 0 {
+	if strings.TrimSpace(msg.text) == "" && len(msg.paths) == 0 {
 		return postReply{Error: "message is empty"}
 	}
 	if msg.author == "" {

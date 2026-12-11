@@ -2,16 +2,10 @@
 package chat
 
 import (
-	"errors"
 	"os"
 	"os/user"
-	"slices"
 	"strings"
 	"time"
-
-	tea "charm.land/bubbletea/v2"
-
-	"github.com/shepardxia/shepr/internal/herdr"
 )
 
 var human = func() string {
@@ -34,7 +28,7 @@ const (
 // message is the source record for both display and newcomer recaps.
 type message struct {
 	author, pane, text string
-	images             []attachment
+	paths              []string
 	at                 time.Time
 	audience           audience
 }
@@ -44,87 +38,28 @@ func (m message) String() string {
 	if m.text != "" {
 		parts = append(parts, m.text)
 	}
-	for _, img := range m.images {
-		parts = append(parts, img.path)
-	}
+	parts = append(parts, m.paths...)
 	return m.author + ": " + strings.Join(parts, "\n")
 }
 
-const (
-	logSize     = 1000
-	historySize = 12
-)
-
-// chat is owned entirely by the Bubble Tea loop. Commands perform I/O using
-// captured arguments and return results; they never read or change this state.
+// The room keeps just the public messages it needs to welcome a newcomer.
 type chat struct {
 	tab, self, dir string
 	agents         map[string]*agent
-	colors         map[string]int
-	transcript     []message
-	firstMessage   int // absolute index of transcript[0]
+	recent         []message
+	show           func(message)
 }
 
-func newChat(tab, self, dir string) *chat {
-	return &chat{tab: tab, self: self, dir: dir, agents: map[string]*agent{}, colors: map[string]int{}}
-}
-
-func Run() error {
-	tab, self := os.Getenv("HERDR_TAB_ID"), os.Getenv("HERDR_PANE_ID")
-	if tab == "" || self == "" {
-		return errors.New("shepr chat runs as a herdr plugin pane")
-	}
-	dir, err := newRoomDir()
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(dir)
-	c := newChat(tab, self, dir)
-	p := tea.NewProgram(newModel(c))
-	done := make(chan struct{})
-	listener, err := listenPosts(dir, p.Send, done)
-	if err != nil {
-		return err
-	}
-	defer listener.Close()
-	defer close(done)
-	_, err = p.Run()
-	return err
-}
-
-func (c *chat) record(msg message) *message {
-	msg.at = time.Now()
-	c.transcript = append(c.transcript, msg)
-	if len(c.transcript) > logSize {
-		c.transcript[0] = message{}
-		c.transcript = c.transcript[1:]
-		c.firstMessage++
-	}
-	return &c.transcript[len(c.transcript)-1]
-}
-
-func (c *chat) note(text string) {
-	c.record(message{text: plainText(text), audience: noteAudience})
-}
-
-func (c *chat) recap() []message {
-	var recent []message
-	for i := len(c.transcript) - 1; i >= 0 && len(recent) < historySize; i-- {
-		if msg := c.transcript[i]; msg.audience == roomAudience {
-			recent = append(recent, msg)
+func (c *chat) record(m message) {
+	m.at = time.Now()
+	if m.audience == roomAudience {
+		c.recent = append(c.recent, m)
+		if len(c.recent) > 12 {
+			c.recent[0] = message{}
+			c.recent = c.recent[1:]
 		}
 	}
-	slices.Reverse(recent)
-	return recent
+	c.show(m)
 }
 
-func (c *chat) members() []herdr.Agent {
-	var members []herdr.Agent
-	for _, a := range c.agents {
-		if a.member {
-			members = append(members, a.info)
-		}
-	}
-	slices.SortFunc(members, func(a, b herdr.Agent) int { return strings.Compare(a.PaneID, b.PaneID) })
-	return members
-}
+func (c *chat) note(text string) { c.record(message{text: plainText(text), audience: noteAudience}) }

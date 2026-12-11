@@ -18,6 +18,8 @@ func main() {
 	switch cmd {
 	case "chat":
 		err = chat.Run()
+	case "room":
+		err = chat.Serve(os.Stdin, os.Stdout)
 	case "open":
 		err = open.Run()
 	case "post":

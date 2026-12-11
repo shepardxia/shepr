@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"time"
 
-	tea "charm.land/bubbletea/v2"
 	"github.com/shepardxia/shepr/internal/herdr"
 )
 
@@ -35,11 +34,6 @@ type rosterMsg struct {
 	err    error
 }
 
-func pollRoster() tea.Msg {
-	agents, err := herdr.Agents()
-	return rosterMsg{agents, err}
-}
-
 func (c *chat) wanted(a *agent) bool {
 	return a.membership != excluded && (a.info.TabID == c.tab || a.membership == included)
 }
@@ -52,7 +46,6 @@ func (a *agent) leave(notice string) {
 // syncRoster reconciles membership and releases refused deliveries for retry.
 func (c *chat) syncRoster(all []herdr.Agent) {
 	seen := map[string]bool{}
-	var joined []string
 	for _, info := range all {
 		if info.PaneID == c.self {
 			continue
@@ -82,7 +75,6 @@ func (c *chat) syncRoster(all []herdr.Agent) {
 			a.member = true
 			a.replacePending(c.welcomeFor(info.PaneID))
 			c.note(info.Handle() + " joined")
-			joined = append(joined, info.PaneID)
 		}
 	}
 	for pane, a := range c.agents {
@@ -93,13 +85,10 @@ func (c *chat) syncRoster(all []herdr.Agent) {
 			delete(c.agents, pane)
 		}
 	}
-	for _, pane := range joined {
-		c.assignColor(pane)
-	}
 }
 
 // add either changes membership now or returns a command that starts an agent.
-func (c *chat) add(arg string) tea.Cmd {
+func (c *chat) add(arg string) func() string {
 	for _, a := range c.agents {
 		if a.info.Handle() == arg && !a.member {
 			a.membership = included
@@ -112,11 +101,11 @@ func (c *chat) add(arg string) tea.Cmd {
 		taken[a.info.Name] = true
 	}
 	name, self := freeName(arg, taken), c.self
-	return func() tea.Msg {
+	return func() string {
 		if err := spawn(self, arg, name); err != nil {
-			return doneMsg("could not start " + arg + ": " + err.Error())
+			return "could not start " + arg + ": " + err.Error()
 		}
-		return doneMsg("started " + arg + "; it joins once it is ready")
+		return "started " + arg + "; it joins once it is ready"
 	}
 }
 

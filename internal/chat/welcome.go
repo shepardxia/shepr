@@ -24,7 +24,7 @@ const leaveText = `%s removed you from the group chat in the shepr chat pane (%s
 // welcomeFor addresses the agent by pane so it can choose its own name.
 func (c *chat) welcomeFor(agentPane string) string {
 	text := fmt.Sprintf(welcomeText, human, c.self, agentPane, filepath.Base(c.dir))
-	history := c.recap()
+	history := c.recent
 	if len(history) == 0 {
 		return text
 	}

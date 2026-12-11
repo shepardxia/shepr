@@ -6,16 +6,15 @@ import (
 	"net"
 	"strings"
 
-	tea "charm.land/bubbletea/v2"
-
 	"github.com/shepardxia/shepr/internal/herdr"
 )
 
 func (c *chat) publish(msg message) {
 	msg.author = strings.Join(strings.Fields(plainText(msg.author)), " ")
-	posted := c.record(msg)
+
 	recipients, visibility := c.recipients(msg)
-	posted.audience = visibility
+	msg.audience = visibility
+	c.record(msg)
 	text := msg.String()
 	for _, a := range recipients {
 		if a.info.PaneID == msg.pane {
@@ -76,8 +75,7 @@ func (a *agent) replacePending(text string) {
 
 // dispatch starts at most one submission per agent. A refused batch waits for
 // the next roster poll, not for another timer or an incoming chat message.
-func (c *chat) dispatch() []tea.Cmd {
-	var cmds []tea.Cmd
+func (c *chat) dispatch(send func(deliveredMsg)) {
 	for pane, a := range c.agents {
 		if a.sending != nil || a.waiting != "" || len(a.pending) == 0 {
 			continue
@@ -89,11 +87,8 @@ func (c *chat) dispatch() []tea.Cmd {
 		d := &attempt{pane: pane, batch: a.pending}
 		a.sending, a.pending = d, nil
 		text := strings.Join(d.batch, "\n\n")
-		cmds = append(cmds, func() tea.Msg {
-			return deliveredMsg{d, herdr.Prompt(pane, text)}
-		})
+		go func() { send(deliveredMsg{d, herdr.Prompt(pane, text)}) }()
 	}
-	return cmds
 }
 
 func (c *chat) delivered(msg deliveredMsg) {

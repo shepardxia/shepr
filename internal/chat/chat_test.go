@@ -1,36 +1,37 @@
-package chat
+package chat_test
 
 import (
+	"bufio"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
+	"time"
 
-	tea "charm.land/bubbletea/v2"
-	"github.com/shepardxia/shepr/internal/herdr"
+	"github.com/shepardxia/shepr/internal/chat"
 )
 
-// Capture the prompts each pane receives over the Herdr socket.
-func herdrPrompts(t *testing.T) <-chan string {
-	t.Helper()
-	t.Setenv("TMPDIR", "/tmp") // Keep Unix socket addresses within Darwin's limit.
+func TestRoomConversation(t *testing.T) {
+	t.Setenv("TMPDIR", "/tmp")
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CACHE_HOME", home)
-	socket := filepath.Join(home, "herdr.sock")
-	t.Setenv("HERDR_SOCKET_PATH", socket)
-	listener, err := net.Listen("unix", socket)
+	t.Setenv("HERDR_TAB_ID", "test")
+	t.Setenv("HERDR_PANE_ID", "room")
+	sock := filepath.Join(home, "herdr.sock")
+	t.Setenv("HERDR_SOCKET_PATH", sock)
+	server, err := net.Listen("unix", sock)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { listener.Close() })
+	defer server.Close()
 	prompts := make(chan string, 16)
 	go func() {
 		for {
-			conn, err := listener.Accept()
+			c, err := server.Accept()
 			if err != nil {
 				return
 			}
@@ -38,87 +39,73 @@ func herdrPrompts(t *testing.T) <-chan string {
 				Method string
 				Params struct{ Target, Text string }
 			}
-			if json.NewDecoder(conn).Decode(&req) == nil {
+			if json.NewDecoder(c).Decode(&req) == nil {
 				switch req.Method {
+				case "agent.list":
+					fmt.Fprintln(c, `{"result":{"agents":[{"name":"fen","pane_id":"fen","tab_id":"test","agent_status":"idle"},{"name":"rook","pane_id":"rook","tab_id":"test","agent_status":"idle"}]}}`)
 				case "agent.get":
-					fmt.Fprintf(conn, "{\"result\":{\"agent\":{\"name\":%q,\"pane_id\":%q}}}\n", req.Params.Target, req.Params.Target)
+					fmt.Fprintf(c, "{\"result\":{\"agent\":{\"name\":%q,\"pane_id\":%q}}}\n", req.Params.Target, req.Params.Target)
 				case "agent.prompt":
 					prompts <- req.Params.Target + " ← " + req.Params.Text
-					fmt.Fprintln(conn, `{"result":{}}`)
+					fmt.Fprintln(c, `{"result":{}}`)
 				}
 			}
-			conn.Close()
+			c.Close()
 		}
 	}()
-	return prompts
-}
-
-func TestRoomConversation(t *testing.T) {
-	prompts := herdrPrompts(t)
-	dir, err := newRoomDir()
-	if err != nil {
-		t.Fatal(err)
-	}
-	c := newChat("tab", "room", dir)
-	m := newModel(c)
-	events := make(chan tea.Msg, 1)
-	listener, err := listenPosts(dir, func(msg tea.Msg) { events <- msg }, t.Context().Done())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer listener.Close()
-	deliver := func() []string {
-		for _, cmd := range c.dispatch() {
-			m.handle(cmd())
+	in, commands := io.Pipe()
+	display, out := io.Pipe()
+	events := make(chan string, 16)
+	go func() {
+		defer close(events)
+		lines := bufio.NewScanner(display)
+		for lines.Scan() {
+			events <- lines.Text()
 		}
-		var got []string
-		for len(prompts) > 0 {
-			got = append(got, <-prompts)
+	}()
+	exited := make(chan error, 1)
+	go func() { exited <- chat.Serve(in, out); out.Close() }()
+	defer func() {
+		commands.Close()
+		if err := <-exited; err != nil {
+			t.Error(err)
 		}
-		slices.Sort(got)
-		return got
+	}()
+	next := func(ch <-chan string) string {
+		t.Helper()
+		select {
+		case s := <-ch:
+			return s
+		case <-time.After(4 * time.Second):
+			t.Fatal("room did not respond")
+			return ""
+		}
 	}
-	var roster []herdr.Agent
-	for _, name := range []string{"fen", "rook", "wren"} {
-		roster = append(roster, herdr.Agent{PaneID: name, Name: name, TabID: c.tab, Status: "idle"})
-	}
-	c.syncRoster(roster)
-	if welcome := deliver(); len(welcome) != len(roster) || !strings.Contains(welcome[0], "shepr post "+filepath.Base(dir)+" <name>") {
-		t.Fatalf("missing room address in welcome: %q", welcome)
-	}
-	const question = "@fen,@rook and @fen: check $x_i$ with `@wren` and @unknown"
-	m.handle(tea.PasteMsg{Content: question})
-	m.handle(tea.KeyPressMsg{Code: tea.KeyEnter})
-	if got := deliver(); !slices.Equal(got, []string{"fen ← " + human + ": " + question, "rook ← " + human + ": " + question}) {
-		t.Fatalf("directed prompts: %q", got)
-	}
-	result := make(chan error, 1)
-	go func() { result <- Post([]string{filepath.Base(dir), "fen", "--image", "/tmp/plot.png", "Here it is."}) }()
-	select {
-	case err := <-result:
-		t.Fatalf("post missed its room: %v", err)
-	case event := <-events:
-		m.handle(event)
-	}
-	if err := <-result; err != nil {
+	var ready struct{ Directory string }
+	if err := json.Unmarshal([]byte(next(events)), &ready); err != nil {
 		t.Fatal(err)
 	}
-	otherPrompts := deliver()
-	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
-	if !strings.Contains(m.View().Content, "/tmp/plot.png") || len(otherPrompts) != 0 {
-		t.Fatal("direct reply should appear in the room without prompting other agents")
+	room := filepath.Base(ready.Directory)
+	for range 2 {
+		if !strings.Contains(next(prompts), "shepr post "+room+" <name>") {
+			t.Fatal("wrong welcome address")
+		}
 	}
-	const path = "/missing/my plot.png"
-	roster[2].Status = "blocked"
-	c.syncRoster(roster)
-	m.handle(tea.PasteMsg{Content: path})
-	m.handle(tea.KeyPressMsg{Code: tea.KeyEnter})
-	if got := deliver(); !slices.Equal(got, []string{"fen ← " + human + ": " + path, "rook ← " + human + ": " + path}) {
-		t.Fatalf("room prompts after a directed exchange: %q", got)
+	json.NewEncoder(commands).Encode(map[string]string{"action": "send", "text": "@fen hello, literal `@rook`"})
+	if got := next(prompts); !strings.HasPrefix(got, "fen ←") {
+		t.Fatal(got)
 	}
-	roster[2].Status = "idle"
-	c.syncRoster(roster)
-	if got := deliver(); !slices.Equal(got, []string{"wren ← " + human + ": " + path}) {
-		t.Fatalf("delivery after wren became available: %q", got)
+	if err := chat.Post([]string{room, "fen", "--image", "/tmp/my plot.png", "Here."}); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		if strings.Contains(next(events), "/tmp/my plot.png") {
+			break
+		}
+	}
+	fmt.Fprintln(commands, `{"action":"send","text":"@fen @rook next question"}`)
+	got := next(prompts) + "\n" + next(prompts)
+	if strings.Count(got, "next question") != 2 || !strings.Contains(got, "fen ←") || !strings.Contains(got, "rook ←") {
+		t.Fatal(got)
 	}
 }
