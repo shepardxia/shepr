@@ -25,7 +25,7 @@ func TestReadHistoryWhileComposing(t *testing.T) {
 	m.Update(tea.KeyPressMsg{Code: tea.KeyHome})
 	m.Update(tea.PasteMsg{Content: "first "})
 	before := m.View().Content
-	m.c.publish(message{author: "fen", text: "Latest result\n\nRun | Log-score\nv35 | −4.77\nv36 | $x_i$"})
+	m.c.publish(message{author: "fen", text: "Latest result\n  same cases\n\nRun | Log-score\nv35 | −4.77\nv36 | $x_i$"})
 	m.Update(tea.WindowSizeMsg{Width: 64, Height: 18})
 	if after := m.View().Content; after != before || strings.Contains(after, "Latest result") {
 		t.Fatal("a new post moved the reader or changed the draft")
@@ -35,7 +35,7 @@ func TestReadHistoryWhileComposing(t *testing.T) {
 		m.Update(tea.KeyPressMsg{Code: tea.KeyPgDown})
 	}
 	screen := ansi.Strip(m.View().Content)
-	for _, want := range []string{"Latest result", "Run: v35", "Run: v36", "−4.77", "$x_i$", "first draft", "second line"} {
+	for _, want := range []string{"Latest result\n  same cases", "Run: v35", "Run: v36", "−4.77", "$x_i$", "first draft", "second line"} {
 		if !strings.Contains(screen, want) {
 			t.Fatalf("missing %q after resize and scroll:\n%s", want, screen)
 		}

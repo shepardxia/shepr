@@ -22,8 +22,24 @@ var markdown = goldmark.New(
 		InlineDelimiters: []pass.Delimiters{{Open: `\(`, Close: `\)`}},
 		BlockDelimiters:  []pass.Delimiters{{Open: "$$", Close: "$$"}, {Open: `\[`, Close: `\]`}},
 	})),
-	goldmark.WithParserOptions(parser.WithInlineParsers(util.Prioritized(dollarParser{}, 500), util.Prioritized(pathParser{}, 500))),
+	goldmark.WithParserOptions(
+		parser.WithBlockParsers(util.Prioritized(chatParagraph{parser.NewParagraphParser()}, 999)),
+		parser.WithInlineParsers(util.Prioritized(dollarParser{}, 500), util.Prioritized(pathParser{}, 500)),
+	),
 )
+
+// Goldmark's default paragraph Close strips the left margin from every line.
+// Chat keeps authored line breaks and their indentation together.
+type chatParagraph struct{ parser.BlockParser }
+
+func (chatParagraph) Close(n ast.Node, reader text.Reader, _ parser.Context) {
+	lines := n.Lines()
+	last := lines.Len() - 1
+	if last >= 0 {
+		line := lines.At(last)
+		lines.Set(last, line.TrimRightSpace(reader.Source()))
+	}
+}
 
 // Dollar math may start with a digit, but cannot close immediately before one.
 type dollarParser struct{}

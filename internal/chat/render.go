@@ -57,7 +57,17 @@ func (c *chat) render(msg message, width int, display displayOptions, graphics i
 }
 
 func (r *formatter) body(body string, width int) string {
-	body = strings.ReplaceAll(body, "\t", "    ")
+	if strings.Contains(body, "\t") {
+		lines := strings.Split(body, "\n")
+		for i, line := range lines {
+			fields := strings.Split(line, "\t")
+			for j, field := range fields[:len(fields)-1] {
+				fields[j] += strings.Repeat(" ", 4-ansi.StringWidth(field)%4)
+			}
+			lines[i] = strings.Join(fields, "")
+		}
+		body = strings.Join(lines, "\n")
+	}
 	if r.display.source {
 		return ansi.Wrap(body, width, "")
 	}
@@ -171,7 +181,16 @@ func (r *formatter) node(n ast.Node, width int) string {
 // Give the line breaker a break opportunity on each side of a typeset
 // inline. This keeps the cell grid together even against a long identifier.
 func wrapProse(s string, width int) string {
-	return strings.ReplaceAll(lipgloss.Wrap(s, width, "\u200b"), "\u200b", "")
+	s = ansi.Wrap(s, width, "\u200b")
+	// A word preceded by padding can exceed the limit in a very narrow pane.
+	if lipgloss.Width(s) > width {
+		s = ansi.Hardwrap(s, width, false)
+	}
+	var out strings.Builder
+	w := lipgloss.NewWrapWriter(&out)
+	_, _ = w.Write([]byte(s))
+	_ = w.Close()
+	return strings.ReplaceAll(out.String(), "\u200b", "")
 }
 
 func link(label, dest string) string {
