@@ -29,11 +29,6 @@ type agent struct {
 	localReplies bool
 }
 
-type rosterMsg struct {
-	agents []herdr.Agent
-	err    error
-}
-
 func (c *chat) wanted(a *agent) bool {
 	return a.membership != excluded && (a.info.TabID == c.tab || a.membership == included)
 }
@@ -89,15 +84,13 @@ func (c *chat) syncRoster(all []herdr.Agent) {
 
 // add either changes membership now or returns a command that starts an agent.
 func (c *chat) add(arg string) func() string {
+	taken := map[string]bool{}
 	for _, a := range c.agents {
 		if a.info.Handle() == arg && !a.member {
 			a.membership = included
 			c.note("adding " + arg)
 			return nil
 		}
-	}
-	taken := map[string]bool{}
-	for _, a := range c.agents {
 		taken[a.info.Name] = true
 	}
 	name, self := freeName(arg, taken), c.self
@@ -124,30 +117,22 @@ func (c *chat) kick(name string) {
 // spawn starts an agent of kind in a new pane beside the largest pane of the
 // tab, with that pane's working directory.
 func spawn(self, kind, name string) error {
-	rects, err := herdr.Layout(self)
+	panes, err := herdr.Layout(self)
 	if err != nil {
 		return err
 	}
-	target := herdr.Rect{PaneID: self}
-	for _, r := range rects {
-		if r.PaneID != self && r.Width*r.Height > target.Width*target.Height {
-			target = r
+	target := herdr.Pane{PaneID: self}
+	for _, pane := range panes {
+		if pane.PaneID != self && pane.Area() > target.Area() {
+			target = pane
 		}
 	}
 	// A cell is about twice as tall as it is wide.
 	direction := "down"
-	if target.Width >= 2*target.Height {
+	if target.Rect.Width >= 2*target.Rect.Height {
 		direction = "right"
 	}
-	cwd := ""
-	if panes, err := herdr.Panes(); err == nil {
-		for _, p := range panes {
-			if p.PaneID == target.PaneID {
-				cwd = p.Cwd
-			}
-		}
-	}
-	pane, err := herdr.Split(target.PaneID, direction, cwd)
+	pane, err := herdr.Split(target.PaneID, direction)
 	if err != nil {
 		return err
 	}

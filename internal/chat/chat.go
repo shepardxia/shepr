@@ -5,7 +5,6 @@ import (
 	"os"
 	"os/user"
 	"strings"
-	"time"
 )
 
 var human = func() string {
@@ -17,49 +16,28 @@ var human = func() string {
 	return os.Getenv("USER")
 }()
 
-type audience uint8
-
-const (
-	roomAudience audience = iota
-	privateAudience
-	noteAudience
-)
-
-// message is the source record for both display and newcomer recaps.
+// The JSON names are also the wire format used by shepr post.
 type message struct {
-	author, pane, text string
-	paths              []string
-	at                 time.Time
-	audience           audience
+	Pane   string   `json:"pane"`
+	Author string   `json:"name,omitempty"`
+	Text   string   `json:"text,omitempty"`
+	Paths  []string `json:"images,omitempty"`
 }
 
 func (m message) String() string {
-	parts := []string{}
-	if m.text != "" {
-		parts = append(parts, m.text)
+	parts := m.Paths
+	if m.Text != "" {
+		parts = append([]string{m.Text}, parts...)
 	}
-	parts = append(parts, m.paths...)
-	return m.author + ": " + strings.Join(parts, "\n")
+	return m.Author + ": " + strings.Join(parts, "\n")
 }
 
-// The room keeps just the public messages it needs to welcome a newcomer.
+// Keep the last twelve public prompts for newcomers. The UI owns the transcript.
 type chat struct {
 	tab, self, dir string
 	agents         map[string]*agent
-	recent         []message
+	recent         []string
 	show           func(message)
 }
 
-func (c *chat) record(m message) {
-	m.at = time.Now()
-	if m.audience == roomAudience {
-		c.recent = append(c.recent, m)
-		if len(c.recent) > 12 {
-			c.recent[0] = message{}
-			c.recent = c.recent[1:]
-		}
-	}
-	c.show(m)
-}
-
-func (c *chat) note(text string) { c.record(message{text: plainText(text), audience: noteAudience}) }
+func (c *chat) note(text string) { c.show(message{Text: plainText(text)}) }

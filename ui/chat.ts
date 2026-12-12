@@ -7,12 +7,13 @@ import { basename, join } from "node:path"
 import { writeFile } from "node:fs/promises"
 import { spawn } from "node:child_process"
 import { createInterface } from "node:readline"
-import { messageView, theme, type Message } from "./message"
+import { MessageView, theme, type Message } from "./message"
 
 type Member = { Name: string; Pane: string; Status: string; Waiting: string; Queued: number }
 type RoomEvent = { type: "ready"; directory: string } | ({ type: "message" } & Message) | { type: "roster"; members: Member[] | null; addable: string[] | null }
 type Send = (action: string, text: string, paths?: string[]) => void
 const palette = ["#72dfec", "#df95de", "#efc779", "#8fb7ff", "#f08f92"]
+const commands = ["/add", "/kick", "/help"]
 const help = `/add <kind|name>  start or invite an agent
 /kick <name>      remove an agent from the room
 @one @two         direct a message to both
@@ -20,10 +21,17 @@ Enter sends · Shift+Enter adds a line · Tab completes
 Drag to copy · Page Up/Down scroll · F2 shows source
 Ctrl+V pastes · Ctrl+C clears the draft or quits`
 
+class Transcript extends ScrollBoxRenderable {
+  // OpenTUI drives edge scrolling from frame time, independently of wheel steps.
+  protected override onUpdate(elapsed: number) {
+    super.onUpdate(elapsed * 0.85)
+  }
+}
+
 export function chatView(r: CliRenderer, clipboard: Pick<ClipboardService, "writeText" | "read">, send: Send) {
   let directory = ""
   const style = theme(r)
-  const log = new ScrollBoxRenderable(r, {
+  const log = new Transcript(r, {
     flexGrow: 1, minHeight: 0, stickyScroll: true, stickyStart: "bottom", focusable: false,
     contentOptions: { gap: 1 }, scrollbarOptions: { visible: false },
     scrollAcceleration: { tick: () => 2, reset() {} },
@@ -45,7 +53,7 @@ export function chatView(r: CliRenderer, clipboard: Pick<ClipboardService, "writ
   r.root.add(composer)
   input.focus()
 
-  const messages: Message[] = [], sent: string[] = []
+  const sent: string[] = []
   const colors = new Map<string, string>()
   let members: Member[] = [], addable: string[] = [], paths: string[] = []
   let source = false, draft = "", recall = 0
@@ -57,24 +65,28 @@ export function chatView(r: CliRenderer, clipboard: Pick<ClipboardService, "writ
     return colors.get(pane)!
   }
   function append(m: Message) {
-    if (messages.length === 1000) {
-      messages.shift()
-      log.getChildren()[0].destroyRecursively()
-    }
-    messages.push(m)
-    log.add(messageView(r, m, color(m.pane), source, style))
+    if (log.getChildrenCount() === 1000) log.getChildren()[0].destroyRecursively()
+    const view = new MessageView(r, m, color(m.pane), style)
+    if (source) view.showSource(true)
+    log.add(view)
+  }
+  function aroundCursor() {
+    const before = input.getTextRange(0, input.cursorOffset)
+    return { before, after: input.plainText.slice(before.length) }
   }
   function matches() {
-    const before = input.getTextRange(0, input.cursorOffset)
-    const after = input.plainText.slice(before.length)
+    const { before, after } = aroundCursor()
     if (/^\S/.test(after)) return []
-    const match = before.match(/(?:^|[\s,])@([\w-]*)$/) ?? before.match(/^(\/add|\/kick)\s+(\S*)$/) ?? before.match(/^(\/\w*)$/)
-    if (!match) return []
-    const prefix = match.at(-1)!
-    const names = members.map(m => m.Name)
-    const options = match[1] === "/add" && match.length === 3 ? addable :
-      prefix.startsWith("/") ? ["/add", "/kick", "/help"] : names
-    return options.filter(v => v.toLowerCase().startsWith(prefix.toLowerCase())).map(v => ({ name: v, suffix: v.slice(prefix.length) + " " }))
+    const complete = (options: string[], prefix: string) => {
+      const lower = prefix.toLowerCase()
+      return options.filter(name => name.toLowerCase().startsWith(lower))
+        .map(name => ({ name, suffix: name.slice(prefix.length) + " " }))
+    }
+    if (/^\/\w*$/.test(before)) return complete(commands, before)
+    const invite = before.match(/^\/add\s+(\S*)$/)
+    if (invite) return complete(addable, invite[1])
+    const member = before.match(/(?:^\/kick\s+|(?:^|[\s,])@)([\w-]*)$/)
+    return member ? complete(members.map(m => m.Name), member[1]) : []
   }
   function refresh() {
     const choices = matches()
@@ -94,8 +106,7 @@ export function chatView(r: CliRenderer, clipboard: Pick<ClipboardService, "writ
   r.keyInput.on("paste", event => {
     const path = new TextDecoder().decode(event.bytes)
     if (!/^\/(?!\/)\S+$/.test(path)) return
-    const before = input.getTextRange(0, input.cursorOffset)
-    const after = input.plainText.slice(before.length)
+    const { before, after } = aroundCursor()
     input.insertText((/[\p{L}\p{N}.,;:!?]$/u.test(before) ? " " : "") + path +
       (/^[\p{L}\p{N}]/u.test(after) ? " " : ""))
     event.preventDefault()
@@ -151,14 +162,16 @@ export function chatView(r: CliRenderer, clipboard: Pick<ClipboardService, "writ
     }
   }
 
-  function redraw() {
-    for (const child of log.getChildren()) child.destroyRecursively()
-    for (const m of messages) log.add(messageView(r, m, color(m.pane), source, style))
-  }
   let graphics = Boolean(r.capabilities?.kitty_graphics || r.capabilities?.sixel)
   r.on("capabilities", caps => {
-    const available = caps.kitty_graphics || caps.sixel
-    if (available !== graphics) { graphics = available; redraw() }
+    const available = Boolean(caps.kitty_graphics || caps.sixel)
+    if (available === graphics) return
+    graphics = available
+    for (const view of log.getChildren()) {
+      if (!(view instanceof MessageView)) continue
+      view.destroyRecursively()
+      append(view.message)
+    }
   })
   r.on("selection", (selection: Selection) => {
     if (selection.behavior === "cell" && selection.anchor.x === selection.focus.x && selection.anchor.y === selection.focus.y) return
@@ -180,7 +193,9 @@ export function chatView(r: CliRenderer, clipboard: Pick<ClipboardService, "writ
     if (key.name === "pageup" || key.name === "pagedown") log.scrollBy(key.name === "pageup" ? -1 : 1, "viewport")
     else if (key.name === "f2") {
       source = !source
-      redraw()
+      for (const view of log.getChildren()) {
+        if (view instanceof MessageView) view.showSource(source)
+      }
     } else if (key.ctrl && key.name === "v") void pasteClipboard()
     else if (key.ctrl && (key.name === "c" || key.name === "d")) {
       if (!input.plainText && !paths.length && !paste) r.destroy()
@@ -188,8 +203,11 @@ export function chatView(r: CliRenderer, clipboard: Pick<ClipboardService, "writ
         paste?.abort(); paste = undefined; sendAfterPaste = false
         input.clear(); paths = []; recall = sent.length; draft = ""
       }
-    } else if (key.name === "tab" && matches().length) input.insertText(matches()[0].suffix)
-    else if (key.name === "up" && !key.shift && input.visualCursor.visualRow + input.scrollY === 0 && recall > 0) {
+    } else if (key.name === "tab") {
+      const [choice] = matches()
+      if (!choice) return
+      input.insertText(choice.suffix)
+    } else if (key.name === "up" && !key.shift && input.visualCursor.visualRow + input.scrollY === 0 && recall > 0) {
       if (recall === sent.length) draft = input.plainText
       input.setText(sent[--recall]); input.gotoBufferEnd()
     } else if (key.name === "down" && !key.shift && input.visualCursor.visualRow + input.scrollY === input.virtualLineCount - 1 && recall < sent.length) {

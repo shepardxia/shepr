@@ -13,13 +13,6 @@ import (
 	"github.com/shepardxia/shepr/internal/herdr"
 )
 
-type post struct {
-	Pane   string   `json:"pane"`
-	Name   string   `json:"name,omitempty"`
-	Text   string   `json:"text,omitempty"`
-	Images []string `json:"images,omitempty"`
-}
-
 const postTimeout = 5 * time.Second
 
 type postReply struct {
@@ -43,7 +36,7 @@ func Post(args []string) error {
 		return usage
 	}
 	room, name := args[0], args[1]
-	var p post
+	var p message
 	args = args[2:]
 	for len(args) > 0 && args[0] == "--image" {
 		if len(args) < 2 || args[1] == "" {
@@ -53,21 +46,21 @@ func Post(args []string) error {
 		if err != nil {
 			return err
 		}
-		p.Images = append(p.Images, path)
+		p.Paths = append(p.Paths, path)
 		args = args[2:]
 	}
 	if len(args) > 0 && args[0] == "--" {
 		args = args[1:]
 	}
 	p.Text = strings.Join(args, " ")
-	if strings.TrimSpace(p.Text) == "" && len(p.Images) == 0 {
+	if strings.TrimSpace(p.Text) == "" && len(p.Paths) == 0 {
 		return usage
 	}
 	agent, err := herdr.GetAgent(name)
 	if err != nil {
 		return err
 	}
-	p.Pane, p.Name = agent.PaneID, agent.Handle()
+	p.Pane, p.Author = agent.PaneID, agent.Handle()
 	root, err := roomsDir()
 	if err != nil {
 		return err
@@ -122,20 +115,15 @@ func listenPosts(dir string, send func(postMsg), done <-chan struct{}) (net.List
 func readPost(conn net.Conn, send func(postMsg), done <-chan struct{}) {
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(postTimeout))
-	var p post
+	var p message
 	var result postReply
 	defer func() { _ = json.NewEncoder(conn).Encode(result) }()
 	if err := json.NewDecoder(conn).Decode(&p); err != nil {
 		result.Error = err.Error()
 		return
 	}
-	msg, err := p.message()
-	if err != nil {
-		result.Error = err.Error()
-		return
-	}
 	reply := make(chan postReply, 1)
-	send(postMsg{message: msg, reply: reply})
+	send(postMsg{message: p, reply: reply})
 	select {
 	case result = <-reply:
 	case <-done:
@@ -145,29 +133,22 @@ func readPost(conn net.Conn, send func(postMsg), done <-chan struct{}) {
 	}
 }
 
-// Agents share local paths. Keep them literal, including Markdown punctuation.
-func (p post) message() (message, error) {
-	msg := message{pane: p.Pane, author: p.Name, text: p.Text}
-	for _, path := range p.Images {
-		if !filepath.IsAbs(path) || strings.IndexFunc(path, unicode.IsControl) >= 0 {
-			return message{}, errors.New("expected an absolute file path without control characters")
-		}
-		msg.paths = append(msg.paths, path)
-	}
-	return msg, nil
-}
-
 func (c *chat) acceptPost(msg message) postReply {
-	a := c.agents[msg.pane]
+	a := c.agents[msg.Pane]
 	if a == nil || !a.member {
 		return postReply{Error: "your agent is not in this room"}
 	}
-	msg.text = plainText(msg.text)
-	if strings.TrimSpace(msg.text) == "" && len(msg.paths) == 0 {
+	for _, path := range msg.Paths {
+		if !filepath.IsAbs(path) || strings.IndexFunc(path, unicode.IsControl) >= 0 {
+			return postReply{Error: "expected an absolute file path without control characters"}
+		}
+	}
+	msg.Text = plainText(msg.Text)
+	if strings.TrimSpace(msg.Text) == "" && len(msg.Paths) == 0 {
 		return postReply{Error: "message is empty"}
 	}
-	if msg.author == "" {
-		msg.author = a.info.Handle()
+	if msg.Author == "" {
+		msg.Author = a.info.Handle()
 	}
 	c.publish(msg)
 	return postReply{}

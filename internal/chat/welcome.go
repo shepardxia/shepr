@@ -24,15 +24,10 @@ const leaveText = `%s removed you from the group chat in the shepr chat pane (%s
 // welcomeFor addresses the agent by pane so it can choose its own name.
 func (c *chat) welcomeFor(agentPane string) string {
 	text := fmt.Sprintf(welcomeText, human, c.self, agentPane, filepath.Base(c.dir))
-	history := c.recent
-	if len(history) == 0 {
+	if len(c.recent) == 0 {
 		return text
 	}
-	parts := make([]string, len(history))
-	for i, m := range history {
-		parts[i] = m.String()
-	}
-	return text + "\n\nHere's what you missed, latest last:\n\n" + strings.Join(parts, "\n\n")
+	return text + "\n\nHere's what you missed, latest last:\n\n" + strings.Join(c.recent, "\n\n")
 }
 
 var nameJunk = regexp.MustCompile(`[^a-z0-9_-]+`)

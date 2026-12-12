@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -39,10 +40,7 @@ func (c *chat) roster() roster {
 		}
 		choices[a.info.Kind] = true
 	}
-	for name := range choices {
-		r.Addable = append(r.Addable, name)
-	}
-	slices.Sort(r.Addable)
+	r.Addable = slices.Sorted(maps.Keys(choices))
 	slices.SortFunc(r.Members, func(a, b member) int { return strings.Compare(a.Pane, b.Pane) })
 	return r
 }
@@ -99,7 +97,7 @@ func Serve(commands io.Reader, display io.Writer) error {
 	}
 	emit(map[string]any{"type": "ready", "directory": dir})
 	c := chat{tab: tab, self: self, dir: dir, agents: map[string]*agent{}, show: func(m message) {
-		emit(map[string]any{"type": "message", "author": m.author, "pane": m.pane, "text": m.text, "paths": m.paths, "time": m.at.Format("15:04")})
+		emit(map[string]any{"type": "message", "author": m.Author, "pane": m.Pane, "text": m.Text, "paths": m.Paths, "time": time.Now().Format("15:04")})
 	}}
 	go func() {
 		dec := json.NewDecoder(commands)
@@ -114,8 +112,9 @@ func Serve(commands io.Reader, display io.Writer) error {
 	}()
 	go func() {
 		for {
-			agents, err := herdr.Agents()
-			send(rosterMsg{agents, err})
+			if agents, err := herdr.Agents(); err == nil {
+				send(agents)
+			}
 			select {
 			case <-done:
 				return
@@ -136,18 +135,15 @@ func Serve(commands io.Reader, display io.Writer) error {
 			v.reply <- c.acceptPost(v.message)
 		case deliveredMsg:
 			c.delivered(v)
-		case rosterMsg:
-			if v.err == nil {
-				c.syncRoster(v.agents)
-			}
-
+		case []herdr.Agent:
+			c.syncRoster(v)
 		case string:
 			starting = false
 			c.note(v)
 		case input:
 			switch v.Action {
 			case "send":
-				c.publish(message{author: human, text: plainText(v.Text), paths: v.Paths})
+				c.publish(message{Author: human, Text: plainText(v.Text), Paths: v.Paths})
 			case "kick":
 				c.kick(v.Text)
 			case "add":

@@ -10,25 +10,30 @@ import (
 )
 
 func (c *chat) publish(msg message) {
-	msg.author = strings.Join(strings.Fields(plainText(msg.author)), " ")
+	msg.Author = strings.Join(strings.Fields(plainText(msg.Author)), " ")
 
-	recipients, visibility := c.recipients(msg)
-	msg.audience = visibility
-	c.record(msg)
+	c.show(msg)
+	recipients, private := c.recipients(msg)
 	text := msg.String()
+	if !private {
+		c.recent = append(c.recent, text)
+		if len(c.recent) > 12 {
+			c.recent = c.recent[1:]
+		}
+	}
 	for _, a := range recipients {
-		if a.info.PaneID == msg.pane {
+		if a.info.PaneID == msg.Pane {
 			continue
 		}
-		if msg.pane == "" || visibility == privateAudience {
-			a.localReplies = visibility == privateAudience
+		if msg.Pane == "" || private {
+			a.localReplies = private
 		}
 		a.pending = append(a.pending, text)
 	}
 }
 
-func (c *chat) recipients(msg message) ([]*agent, audience) {
-	names := mentions(msg.text)
+func (c *chat) recipients(msg message) (recipients []*agent, private bool) {
+	names := mentions(msg.Text)
 	owner := strings.ToLower(human)
 	toHuman := names[owner]
 	delete(names, owner)
@@ -42,12 +47,12 @@ func (c *chat) recipients(msg message) ([]*agent, audience) {
 		}
 	}
 	if toHuman || len(addressed) > 0 {
-		return addressed, privateAudience
+		return addressed, true
 	}
-	if sender := c.agents[msg.pane]; sender != nil && sender.localReplies {
-		return nil, privateAudience
+	if sender := c.agents[msg.Pane]; sender != nil && sender.localReplies {
+		return nil, true
 	}
-	return members, roomAudience
+	return members, false
 }
 
 // attempt identifies the one batch in flight for a pane. Resetting membership

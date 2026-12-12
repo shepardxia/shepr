@@ -2,7 +2,6 @@ import {
   BoxRenderable, MarkdownRenderable, StyledText, SyntaxStyle, TextRenderable,
   fg, link, type MarkdownBlock, type MarkdownInlineSpan, type RenderContext,
 } from "@opentui/core"
-import { bundledLanguages, bundledLanguagesAlias, codeToTokens } from "shiki"
 import { pathToFileURL } from "node:url"
 import { Equation } from "./equation"
 
@@ -18,7 +17,8 @@ export function theme(ctx: RenderContext) {
 
 function paths(span: MarkdownInlineSpan): MarkdownInlineSpan[] {
   const withLink = (text: string) => ({ ...span, text, link: { url: pathToFileURL(text).href } })
-  if (span.code || span.link) {
+  if (span.link || !span.text.includes("/")) return [span]
+  if (span.code) {
     if (span.text.startsWith("/") && !span.text.startsWith("//")) return [withLink(span.text)]
     return [span]
   }
@@ -67,34 +67,38 @@ function mathParagraph(ctx: RenderContext, spans: MarkdownInlineSpan[]) {
   return column
 }
 
-function code(ctx: RenderContext, text: string, language: string) {
-  if (language === "json") {
-    try { text = JSON.stringify(JSON.parse(text), null, 2) } catch { /* Show incomplete JSON verbatim. */ }
-  }
+function prettyJSON(text: string) {
+  try { return JSON.stringify(JSON.parse(text), null, 2) }
+  catch { return undefined }
+}
+
+async function highlight(view: TextRenderable, text: string, language: string) {
+  const { bundledLanguages, bundledLanguagesAlias, codeToTokens } = await import("shiki")
+  if (!Object.hasOwn(bundledLanguages, language) && !Object.hasOwn(bundledLanguagesAlias, language)) return
+  const { tokens } = await codeToTokens(text, { lang: language as keyof typeof bundledLanguages, theme: "catppuccin-mocha" })
+  if (view.isDestroyed) return
+  view.content = new StyledText(tokens.flatMap((line, i) => [
+    ...(i ? [fg(codeColor)("\n")] : []), ...line.map(t => fg(t.color ?? codeColor)(t.content)),
+  ]))
+}
+
+function code(ctx: RenderContext, text: string, language?: string) {
   const view = new TextRenderable(ctx, { content: text, fg: codeColor, wrapMode: "char" })
-  if (Object.hasOwn(bundledLanguages, language) || Object.hasOwn(bundledLanguagesAlias, language)) {
-    void codeToTokens(text, { lang: language as keyof typeof bundledLanguages, theme: "catppuccin-mocha" })
-      .then(({ tokens }) => {
-        if (!view.isDestroyed) view.content = new StyledText(tokens.flatMap((line, i) => [
-          ...(i ? [fg(codeColor)("\n")] : []), ...line.map(t => fg(t.color ?? codeColor)(t.content)),
-        ]))
-      }).catch(() => { /* The original code is already visible. */ })
-  }
+  if (language) void highlight(view, text, language).catch(() => { /* Keep the original text. */ })
   return view
 }
 
 function body(ctx: RenderContext, source: string, syntaxStyle: SyntaxStyle, shorthand = true): MarkdownRenderable | TextRenderable {
   if (/^\s*[[{]/.test(source)) {
-    try {
-      JSON.parse(source)
-      return code(ctx, source, "json")
-    } catch { /* Ordinary Markdown can also start with a bracket. */ }
+    const json = prettyJSON(source)
+    if (json) return code(ctx, json, "json")
   }
   const graphics = ctx.capabilities?.kitty_graphics || ctx.capabilities?.sixel
   const margins = new Map<string, string[]>()
   const math = new Map<string, MarkdownInlineSpan[]>()
   const doc = new MarkdownRenderable(ctx, {
     content: source, syntaxStyle, extensions: ["math"], tableOptions: { style: "columns" },
+    inlineHookFilter: ["/", "$", "\\(", "\n"],
     inlineHook(spans, block) {
       const indent = margins.get(block.source)
       let line = 0
@@ -107,8 +111,11 @@ function body(ctx: RenderContext, source: string, syntaxStyle: SyntaxStyle, shor
       return styled
     },
     renderBlock(block) {
-      if (block.kind === "code" && block.lang === "math") return new Equation(ctx, block.raw.trimEnd(), block.text, false)
-      if (block.kind === "code") return code(ctx, block.text, block.lang ?? "")
+      if (block.kind === "code") {
+        if (block.lang === "math") return new Equation(ctx, block.raw.trimEnd(), block.text, false)
+        const text = block.lang === "json" ? prettyJSON(block.text) ?? block.text : block.text
+        return code(ctx, text, block.lang)
+      }
       if (block.kind === "paragraph") {
         const raw = block.raw.trimEnd()
         const table = shorthand && tableMarkup(raw)
@@ -148,14 +155,42 @@ function body(ctx: RenderContext, source: string, syntaxStyle: SyntaxStyle, shor
   return doc
 }
 
-export function messageView(ctx: RenderContext, m: Message, color: string, source: boolean, style: SyntaxStyle) {
-  const box = new BoxRenderable(ctx, { flexShrink: 0 })
-  if (m.author) box.add(new TextRenderable(ctx, {
-    content: new StyledText([fg(color)(m.author), fg("#92949c")("  " + m.time)]),
-  }))
-  if (m.text) box.add(source || !m.author ? new TextRenderable(ctx, { content: m.text }) : body(ctx, m.text, style))
-  for (const p of m.paths ?? []) box.add(new TextRenderable(ctx, {
-    content: new StyledText([link(pathToFileURL(p).href)(p)]), wrapMode: "char",
-  }))
-  return box
+export class MessageView extends BoxRenderable {
+  private readonly formatted?: MarkdownRenderable | TextRenderable
+  private source?: TextRenderable
+
+  constructor(ctx: RenderContext, readonly message: Message, color: string, style: SyntaxStyle) {
+    super(ctx, { flexShrink: 0 })
+    const { author, time, text, paths } = message
+    if (author) this.add(new TextRenderable(ctx, {
+      content: new StyledText([fg(color)(author), fg("#92949c")("  " + time)]),
+    }))
+    if (text && author) {
+      this.formatted = body(ctx, text, style)
+      this.add(this.formatted)
+    } else if (text) this.add(new TextRenderable(ctx, { content: text }))
+    for (const path of paths ?? []) this.add(new TextRenderable(ctx, {
+      content: new StyledText([link(pathToFileURL(path).href)(path)]), wrapMode: "char",
+    }))
+  }
+
+  // Detach formatted content while reading source. Hidden widgets can still
+  // contribute text to OpenTUI selections.
+  showSource(enabled: boolean) {
+    if (!this.formatted || enabled === Boolean(this.source)) return
+    if (enabled) {
+      this.source = new TextRenderable(this.ctx, { content: this.message.text })
+      this.insertBefore(this.source, this.formatted)
+      this.remove(this.formatted)
+    } else {
+      this.insertBefore(this.formatted, this.source)
+      this.source?.destroy()
+      this.source = undefined
+    }
+  }
+
+  protected override destroySelf() {
+    if (this.source) this.formatted?.destroyRecursively()
+    super.destroySelf()
+  }
 }

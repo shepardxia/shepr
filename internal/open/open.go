@@ -3,69 +3,67 @@
 package open
 
 import (
-	"github.com/shepardxia/shepr/internal/herdr"
-
-	"encoding/json"
 	"errors"
 	"os"
-	"strings"
+
+	"github.com/shepardxia/shepr/internal/herdr"
 )
 
 // chatTitle is the [[panes]] title in herdr-plugin.toml, which herdr shows as
 // the pane's label.
 const chatTitle = "shepr chat"
 
-// Run focuses the tab's chat pane, or opens one under the calling pane and
-// docks it across the bottom of the tab.
+type layout struct {
+	Workspace string `json:"workspace_id"`
+	Tab       string `json:"tab_id"`
+	Zoomed    bool   `json:"zoomed"`
+	Focused   string `json:"focused_pane_id"`
+	Root      *node  `json:"root"`
+}
+
 func Run() error {
-	tab, caller, ws := os.Getenv("HERDR_TAB_ID"), os.Getenv("HERDR_PANE_ID"), os.Getenv("HERDR_WORKSPACE_ID")
+	tab := os.Getenv("HERDR_TAB_ID")
 	if tab == "" {
 		return errors.New("shepr open runs as a herdr action inside a tab")
 	}
-	if ws == "" {
-		ws, _, _ = strings.Cut(tab, ":")
-	}
-	id, err := chatPane(tab)
-	if err != nil {
+	var snapshot struct{ Layout layout }
+	if err := herdr.Call("layout.export", map[string]any{"tab_id": tab}, &snapshot); err != nil {
 		return err
 	}
-	if id == "" {
-		params := map[string]any{"plugin_id": "shepr", "entrypoint": "chat", "placement": "split", "direction": "down", "focus": false}
-		if caller != "" {
-			params["target_pane_id"] = caller
+	l := snapshot.Layout
+	if l.Root == nil {
+		return errors.New("missing tab layout")
+	}
+	panes := l.Root.panes()
+	for _, pane := range panes {
+		if pane.Label == chatTitle {
+			return focus(pane.PaneID)
 		}
-		raw, err := herdr.Call("plugin.pane.open", params)
-		if err != nil {
-			return err
-		}
-		var out struct {
-			PluginPane struct {
-				Pane struct {
-					PaneID string `json:"pane_id"`
-				} `json:"pane"`
-			} `json:"plugin_pane"`
-		}
-		if err := json.Unmarshal(raw, &out); err != nil {
-			return err
-		}
-		id = out.PluginPane.Pane.PaneID
-		if err := dock(ws, tab, id); err != nil {
+	}
+	target := panes[0].PaneID
+	if l.Zoomed {
+		target = l.Focused
+	}
+	params := map[string]any{
+		"plugin_id": "shepr", "entrypoint": "chat", "placement": "split",
+		"target_pane_id": target, "direction": "down", "focus": false,
+	}
+	var out struct {
+		PluginPane struct {
+			Pane herdr.Pane `json:"pane"`
+		} `json:"plugin_pane"`
+	}
+	if err := herdr.Call("plugin.pane.open", params, &out); err != nil {
+		return err
+	}
+	if !l.Zoomed {
+		if err := l.dock(panes); err != nil {
 			return err
 		}
 	}
-	_, err = herdr.Call("plugin.pane.focus", map[string]any{"pane_id": id})
-	return err
+	return focus(out.PluginPane.Pane.PaneID)
 }
 
-func chatPane(tab string) (string, error) {
-	panes, err := herdr.Panes()
-	if err != nil {
-		return "", err
-	}
-	for _, p := range panes {
-		if p.TabID == tab && p.Label == chatTitle {
-			return p.PaneID, nil
-		}
-	}
-	return "", nil
+func focus(id string) error {
+	return herdr.Call("plugin.pane.focus", map[string]any{"pane_id": id}, nil)
 }
