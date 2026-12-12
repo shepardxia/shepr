@@ -38,14 +38,14 @@ export function chatView(r: CliRenderer, clipboard: Pick<ClipboardService, "writ
   })
   const status = new TextRenderable(r, { height: 1, selectable: false })
   const input = new TextareaRenderable(r, {
-    placeholder: "message the room · @name directs · /help", minHeight: 1, maxHeight: 8,
+    minHeight: 1,
     flexGrow: 1, focusedBackgroundColor: "transparent", backgroundColor: "transparent",
     keyBindings: [
       { name: "return", action: "submit" }, { name: "return", shift: true, action: "newline" },
       { name: "return", meta: true, action: "newline" }, { name: "j", ctrl: true, action: "newline" },
     ],
   })
-  const composer = new BoxRenderable(r, { flexDirection: "row", flexShrink: 0 })
+  const composer = new BoxRenderable(r, { flexDirection: "row", flexShrink: 0, maxHeight: "50%" })
   composer.add(new TextRenderable(r, { content: "› ", selectable: false }))
   composer.add(input)
   r.root.add(log)
