@@ -9,6 +9,9 @@ platforms = ["macos", "linux"]
 command = ["bun", "install", "--frozen-lockfile"]
 
 [[build]]
+command = ["sh", "-c", 'runtime=$(bun -p process.execPath) && ln -sf "$runtime" node_modules/.bin/bun']
+
+[[build]]
 command = ["go", "build", "-o", "shepr", "./cmd/shepr"]
 
 [[panes]]

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -61,11 +60,9 @@ func Run() error {
 	if err != nil {
 		return err
 	}
-	bun, err := exec.LookPath("bun")
-	if err != nil {
-		return err
-	}
-	return syscall.Exec(bun, []string{bun, filepath.Join(filepath.Dir(exe), "ui", "chat.ts"), exe}, os.Environ())
+	root := filepath.Dir(exe)
+	bun := filepath.Join(root, "node_modules", ".bin", "bun")
+	return syscall.Exec(bun, []string{bun, filepath.Join(root, "ui", "chat.ts"), exe}, os.Environ())
 }
 
 // Serve owns room state. Its parent owns the terminal. Closing stdin ends the room.
