@@ -19,9 +19,13 @@ async function typeset(tex: string, inline: boolean, aspect: number) {
   const [left, top, width, height] = String(a.getAttribute(svg, "viewBox")).split(/\s+/).map(Number)
   // MathJax uses 1000 units per em. Reserve whole terminal cells, including
   // the leading around the glyphs, so short expressions share the prose baseline.
-  const cellH = 1450, cellW = cellH * aspect
+  // One em occupies 93% of a row. Deep inline expressions use the
+  // available row height before falling back to source.
+  if (inline && height > 1450) return
+  const cellH = inline ? Math.max(1075, height) : 1075
+  const cellW = cellH * aspect
   const columns = Math.ceil(width / cellW), rows = inline ? 1 : Math.ceil(height / cellH)
-  if (!(columns > 0 && rows > 0) || inline && height > cellH || columns * rows > 1600) return
+  if (!(columns > 0 && rows > 0) || columns * rows > 1600) return
   const w = columns * cellW, h = rows * cellH
   const y = inline ? Math.max(top + height - h, Math.min(top, -0.77 * h)) : top - (h - height) / 2
   a.setAttribute(svg, "viewBox", [left - (w - width) / 2, y, w, h].join(" "))
